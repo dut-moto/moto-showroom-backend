@@ -16,6 +16,9 @@ import (
 type server struct {
 	db           *gorm.DB
 	contactPhone string
+	mediaDir     string
+	cosImages    *COSImages
+	analysis     AnalysisConfig
 }
 
 type pageQuery struct {
@@ -33,19 +36,43 @@ type pageResult[T any] struct {
 
 func (p pageQuery) offset() int { return (p.Page - 1) * p.PageSize }
 
-func New(db *gorm.DB, contactPhone string) http.Handler {
+type Options struct {
+	MediaDir  string
+	COSImages *COSImages
+	Analysis  AnalysisConfig
+}
+
+func New(db *gorm.DB, contactPhone string, options ...Options) http.Handler {
 	s := server{db: db, contactPhone: contactPhone}
+	if len(options) > 0 {
+		s.mediaDir = options[0].MediaDir
+		s.cosImages = options[0].COSImages
+		s.analysis = options[0].Analysis
+	}
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.HandleMethodNotAllowed = true
 	router.NoRoute(func(c *gin.Context) { fail(c, http.StatusNotFound, 404, "接口不存在") })
 	router.NoMethod(func(c *gin.Context) { fail(c, http.StatusMethodNotAllowed, 405, "请求方法不支持") })
 	router.GET("/healthz", s.health)
+	router.GET("/media/:name", s.serveImage)
+	mountAdminWeb(router)
 
 	app := router.Group("/api/v1/app")
 	app.GET("/home", s.home)
 	app.GET("/bikes", s.listBikes)
-	app.GET("/bikes/:id", s.getBike)
+	app.GET("/bikes/:id", s.appAuth(false), s.getBike)
+	app.GET("/activities", s.appAuth(false), s.activities(false))
+	app.GET("/activities/:id", s.appAuth(false), s.activityDetail(false))
+	app.POST("/auth/login", s.appLogin)
+	appAuth := app.Group("", s.appAuth(true))
+	appAuth.GET("/me", s.appMe)
+	appAuth.POST("/auth/logout", s.appLogout)
+	appAuth.POST("/favorites", s.addFavorite)
+	appAuth.DELETE("/favorites/:id", s.removeFavorite)
+	appAuth.GET("/me/favorites", s.listFavorites)
+	appAuth.POST("/activities/:id/signups", s.signUp)
+	appAuth.GET("/me/signups", s.mySignups)
 
 	admin := router.Group("/api/v1/admin")
 	admin.POST("/auth/login", s.adminLogin)
@@ -57,6 +84,26 @@ func New(db *gorm.DB, contactPhone string) http.Handler {
 	admin.POST("/bikes", s.createBike)
 	admin.PUT("/bikes/:id", s.updateBike)
 	admin.DELETE("/bikes/:id", s.deleteBike)
+	s.registerContent(admin, "/banners", "banner")
+	s.registerContent(admin, "/news", "news")
+	admin.GET("/activities", s.activities(true))
+	admin.POST("/activities", s.saveActivity(false))
+	admin.GET("/activities/:id", s.activityDetail(true))
+	admin.PUT("/activities/:id", s.saveActivity(true))
+	admin.GET("/activities/:id/signups", s.adminSignups(false))
+	admin.GET("/activities/:id/signups/export", requireAdministrator, s.adminSignups(true))
+	admin.POST("/media/images", s.uploadImage)
+	admin.GET("/analytics/overview", s.analyticsOverview)
+	admin.POST("/analytics/insights", s.analyticsInsights)
+
+	privileged := admin.Group("", requireAdministrator)
+	privileged.GET("/users", s.adminUsers)
+	privileged.PUT("/users/:id/status", s.setUserStatus)
+	privileged.GET("/accounts", s.adminAccounts)
+	privileged.GET("/accounts/:id", s.adminAccountDetail)
+	privileged.POST("/accounts", s.saveAdminAccount(false))
+	privileged.PUT("/accounts/:id", s.saveAdminAccount(true))
+	privileged.GET("/roles", func(c *gin.Context) { ok(c, []string{"admin", "operator"}) })
 	return router
 }
 

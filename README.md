@@ -1,6 +1,8 @@
 # MotoShowroom Backend
 
-MotoShowroom 的 Go API。首版覆盖小程序首页与车型浏览（MP-01 至 MP-03 的公开部分），以及后台登录和车型管理（AD-01、AD-03）。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
+MotoShowroom 的 Go API。v0.3 支持小程序浏览、账号登录、收藏和活动报名，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析与可配置的模型解读。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
+
+首次使用、后台演示、小程序联调和完整测试命令见 [MotoShowroom 操作手册](docs/MotoShowroom-操作手册.md)。功能、配置或测试方式变动时同步更新手册。
 
 ## 本地启动
 
@@ -10,7 +12,7 @@ MotoShowroom 的 Go API。首版覆盖小程序首页与车型浏览（MP-01 至
 cp .env.example .env
 ```
 
-编辑 `.env`，替换数据库和管理员密码，确保 `MYSQL_DSN` 中的密码及端口与 Compose 配置一致。管理员密码使用 12–72 字节。需要拨号联调时填入 `CONTACT_PHONE`。
+编辑 `.env`，替换数据库和管理员密码，确保 `MYSQL_DSN` 中的密码及端口与 Compose 配置一致。管理员密码必填。需要拨号联调时填入 `CONTACT_PHONE`。
 
 ```sh
 docker compose up -d --wait mysql
@@ -29,6 +31,16 @@ curl -fsS 'http://127.0.0.1:8080/api/v1/app/bikes?minPrice=2000000&page=1&pageSi
 curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 ```
 
+## v0.3 演示
+
+在本地 `.env` 中成对填写非空的 `DEMO_PASSWORD_A` 和 `DEMO_PASSWORD_B`。启动时会创建 `demo_a` 和 `demo_b`，并为两人预置不同的测试联系方式。已有账号继续使用首次创建时的密码。设置 `DEMO_SEED=true` 可在原有样例基础上补齐 20 款公开车型和 5 场活动。新建的演示活动可以立即报名，结束时间以首次写入的时间为准，可在后台调整。
+
+启动时会为旧库补建 v0.3 所需的表。打开 `http://127.0.0.1:8080/admin/`，用原有的 **后台账号**登录。小程序默认也请求 `8080`，使用预置的 **小程序账号**登录。上传支持 5 MB 以内的 JPEG 和 PNG，演示默认将文件存入 `MEDIA_DIR`，默认为 `var/media`。配置 `COS_BUCKET_URL`、`COS_SECRET_ID` 和 `COS_SECRET_KEY` 后，新图片保存到腾讯云 COS 的 `motoshowroom/` 目录。桶地址需要允许前端读取上传后的图片。小程序会把本地存储返回的相对图片地址补全为 API 地址。
+
+建议在小程序中用 A 收藏并报名，再切换到 B 检查个人记录。在后台活动页打开对应名单，确认人数，与小程序结果一致。普通运营账号可以查看脱敏名单，管理员可以导出含联系方式的 CSV。活动起止时间就是当前报名窗口，截止时间不含。后台须在活动开始前完成发布配置。
+
+数据分析以北京时间统计模拟会话，图表包含每日 PV、模块访问与平均停留，以及报名漏斗。`.env.example` 已配置 DeepSeek 官方 Chat Completions 地址和 `deepseek-flash` 模型。在本地 `.env` 填好 `ANALYSIS_API_KEY` 并重启服务后，可以生成图表解读。图表独立于模型调用。备用微信登录、微信手机号授权和 AI 车型客服排在后续版本。
+
 ## 当前接口
 
 小程序接口前缀是 `/api/v1/app`。后台接口前缀是 `/api/v1/admin`。
@@ -37,16 +49,27 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 | --- | --- | --- |
 | GET | 小程序 `/home` | 返回已发布的 `banners` 和 `news`，可用车型链接以 `bikeId` 返回 |
 | GET | 小程序 `/bikes` | 公开车型分页，支持 `keyword`、`series`、`minPrice`、`maxPrice` |
-| GET | 小程序 `/bikes/{id}` | 返回已上架车型、参数、图集和客服电话 |
+| GET | 小程序 `/bikes/{id}` | 返回已上架车型、参数、图集、客服电话及登录用户的收藏状态 |
+| POST | 小程序 `/auth/login`、`/auth/logout` | 用户名与密码登录、撤销小程序会话 |
+| GET | 小程序 `/me`、`/me/favorites`、`/me/signups` | 个人资料、收藏和报名记录 |
+| POST、DELETE | 小程序 `/favorites`、`/favorites/{id}` | 收藏、取消收藏 |
+| GET | 小程序 `/activities`、`/activities/{id}` | 公开活动列表、详情及报名状态 |
+| POST | 小程序 `/activities/{id}/signups` | 使用当前用户联系方式报名 |
 | POST | 后台 `/auth/login` | 传入 `username`、`password`，返回令牌、过期时间和账号 |
 | GET | 后台 `/me` | 获取当前账号及角色 |
 | POST | 后台 `/auth/logout` | 撤销当前会话 |
 | GET、POST | 后台 `/bikes` | 查询车型或创建车型。列表额外支持 `status` |
 | GET、PUT、DELETE | 后台 `/bikes/{id}` | 查看、整体更新或软删除车型 |
+| GET、POST、PUT | 后台 `/banners`、`/news`、`/activities` | 列表、新增、详情和编辑（PUT 路径带 ID） |
+| GET | 后台 `/activities/{id}/signups`、`/activities/{id}/signups/export` | 脱敏名单、管理员 CSV 导出 |
+| GET、PUT | 后台 `/users`、`/users/{id}/status` | 管理员查询、禁用和启用小程序用户 |
+| GET、POST、PUT | 后台 `/accounts`、`/accounts/{id}`、`/roles` | 管理员查询、创建、编辑后台账号及查看角色 |
+| POST | 后台 `/media/images` | 上传表单字段 `file`，返回图片键与 URL |
+| GET、POST | 后台 `/analytics/overview`、`/analytics/insights` | 模拟图表、模型解读，接受 `from` 和 `to` |
 
-除登录外，后台请求需要 `Authorization: Bearer <token>`。接口响应统一使用 `code`、`message`、`data`，参数错误为 1001，HTTP 状态码为 400。列表响应包含 `list`、`total`、`page`、`pageSize`。默认页码为 1，每页 10 条，上限为 100 条。价格字段以整数分传输，区间包含端点。
+后台和小程序使用各自的会话。除登录外，后台请求需要 `Authorization: Bearer <token>`。接口响应统一使用 `code`、`message`、`data`，参数错误为 1001，HTTP 状态码为 400。列表响应包含 `list`、`total`、`page`、`pageSize`。默认页码为 1，每页 10 条，上限为 100 条。价格字段以整数分传输，区间包含端点。
 
-创建与整体更新使用同一请求结构。初版暂用 HTTPS 图片 URL 录入封面和图集，`PUT` 会在同一事务中替换图集。
+创建与整体更新使用同一请求结构。封面和图集可以使用外部 HTTPS 地址或上传后返回的图片路径，`PUT` 会在同一事务中替换图集。
 
 ```json
 {
@@ -76,6 +99,4 @@ go test ./...
 go vet ./...
 ```
 
-需要跑 MySQL 集成用例时，启动一套已导入演示数据的**独立测试库**，再运行 `MOTO_TEST_DSN="$MYSQL_DSN" go test ./internal/api -run TestCatalogMySQL -count=1`。用例会创建临时车型和管理员，完成后清理测试写入。
-
-下一阶段按需求稿继续实现微信登录、手机号授权、收藏与活动报名。后台首页配置、账号与权限管理、图片上传、AI 客服和分析尚未接入。
+需要跑全部 MySQL 集成用例时，启动一套已导入 `db/init` 的**独立临时测试库**，将 `MOTO_TEST_DSN` 指向该库，再运行 `go test -race ./... -count=1`。测试会创建登录账号、收藏、活动、报名和管理数据，运行完可销毁测试库。模型接口通过本地模拟供应商验证。

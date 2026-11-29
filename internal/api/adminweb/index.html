@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MotoShowroom 运营后台</title>
+<link rel="stylesheet" href="/admin/style.css">
+<script defer src="/admin/app.js"></script>
+</head>
+<body>
+<header><a href="/admin/">MotoShowroom</a><span>运营后台</span><button id="logout" hidden>退出登录</button></header>
+<main>
+  <section id="login-panel">
+    <h1>后台登录</h1>
+    <form id="login">
+      <label>用户名<input name="username" autocomplete="username" required maxlength="80"></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">登录</button>
+    </form>
+  </section>
+  <section id="workspace" hidden>
+    <nav id="navigation" aria-label="后台模块"></nav>
+    <div class="workspace-content">
+      <h1 id="heading"></h1>
+      <section id="content"></section>
+    </div>
+  </section>
+  <p id="feedback" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>

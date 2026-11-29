@@ -1,3 +1,6 @@
+-- Decode the UTF-8 literals below regardless of the MySQL client locale.
+SET NAMES utf8mb4;
+
 START TRANSACTION;
 
 SET @cover = 'https://placehold.co/1000x600/png?text=MotoShowroom';

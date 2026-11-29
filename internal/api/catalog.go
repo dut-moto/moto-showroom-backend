@@ -24,7 +24,7 @@ type bike struct {
 	Sort   int             `json:"sort"`
 }
 
-type bikeSummary struct {
+type BikeSummary struct {
 	ID     uint64 `json:"id"`
 	Name   string `json:"name"`
 	Series string `json:"series"`
@@ -102,7 +102,7 @@ func (s server) bikeList(c *gin.Context, admin bool) {
 		sendBikePage[bike](c, query, filter.pageQuery, "id, name, series, price, params, cover, status, sort")
 		return
 	}
-	sendBikePage[bikeSummary](c, query, filter.pageQuery, "id, name, series, price, cover")
+	sendBikePage[BikeSummary](c, query, filter.pageQuery, "id, name, series, price, cover")
 }
 
 func sendBikePage[T any](c *gin.Context, query *gorm.DB, paging pageQuery, columns string) {
@@ -146,13 +146,23 @@ func (s server) bikeDetail(c *gin.Context, admin bool) {
 		}{item, images})
 		return
 	}
+	var isFavorited bool
+	if user := currentAppUser(c); user.ID != 0 {
+		var count int64
+		if err := db.Table("favorite").Where("user_id = ? AND bike_id = ?", user.ID, id).Count(&count).Error; err != nil {
+			internalError(c, err)
+			return
+		}
+		isFavorited = count != 0
+	}
 	ok(c, struct {
-		bikeSummary
+		BikeSummary
 		Params       json.RawMessage `json:"params"`
 		Images       []bikeImage     `json:"images"`
 		ContactPhone string          `json:"contactPhone"`
-	}{bikeSummary{ID: item.ID, Name: item.Name, Series: item.Series, Price: item.Price, Cover: item.Cover},
-		item.Params, images, s.contactPhone})
+		IsFavorited  bool            `json:"isFavorited"`
+	}{BikeSummary{ID: item.ID, Name: item.Name, Series: item.Series, Price: item.Price, Cover: item.Cover},
+		item.Params, images, s.contactPhone, isFavorited})
 }
 
 func (s server) createBike(c *gin.Context) { s.saveBike(c, 0) }
@@ -216,7 +226,7 @@ func (s server) saveBike(c *gin.Context, id uint64) {
 }
 
 func (input bikeInput) valid() bool {
-	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Series) == "" || !imageURL(input.Cover) {
+	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Series) == "" || !assetURL(input.Cover) {
 		return false
 	}
 	for key, value := range input.Params {
@@ -225,7 +235,7 @@ func (input bikeInput) valid() bool {
 		}
 	}
 	for _, image := range input.Images {
-		if !imageURL(image.URL) {
+		if !assetURL(image.URL) {
 			return false
 		}
 	}

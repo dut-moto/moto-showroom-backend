@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	schema "moto-showroom-backend/db"
 	"moto-showroom-backend/internal/api"
 
 	"gorm.io/driver/mysql"
@@ -46,6 +47,21 @@ func run() error {
 	pool.SetMaxIdleConns(5)
 	pool.SetConnMaxLifetime(3 * time.Minute)
 
+	if err := schema.Upgrade(db); err != nil {
+		return err
+	}
+	demoA, demoB := os.Getenv("DEMO_PASSWORD_A"), os.Getenv("DEMO_PASSWORD_B")
+	if demoA != "" || demoB != "" {
+		if err := api.BootstrapDemoUsers(db, demoA, demoB); err != nil {
+			return err
+		}
+	}
+	if os.Getenv("DEMO_SEED") == "true" {
+		if err := api.SeedDemoCatalog(db, time.Now()); err != nil {
+			return err
+		}
+	}
+
 	username, password := os.Getenv("ADMIN_USERNAME"), os.Getenv("ADMIN_PASSWORD")
 	if username != "" || password != "" {
 		if err := api.BootstrapAdmin(db, username, password); err != nil {
@@ -57,8 +73,25 @@ func run() error {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
+	mediaDir := os.Getenv("MEDIA_DIR")
+	if mediaDir == "" {
+		mediaDir = "var/media"
+	}
+	cosImages, err := api.NewCOSImages(os.Getenv("COS_BUCKET_URL"), os.Getenv("COS_SECRET_ID"), os.Getenv("COS_SECRET_KEY"))
+	if err != nil {
+		return err
+	}
+	handler := api.New(db, os.Getenv("CONTACT_PHONE"), api.Options{
+		COSImages: cosImages,
+		MediaDir:  mediaDir,
+		Analysis: api.AnalysisConfig{
+			Endpoint: os.Getenv("ANALYSIS_ENDPOINT"),
+			APIKey:   os.Getenv("ANALYSIS_API_KEY"),
+			Model:    os.Getenv("ANALYSIS_MODEL"),
+		},
+	})
 	server := &http.Server{
-		Addr: addr, Handler: api.New(db, os.Getenv("CONTACT_PHONE")),
+		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
 	}

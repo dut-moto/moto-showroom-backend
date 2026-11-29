@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -31,21 +30,17 @@ type adminSession struct {
 
 func BootstrapAdmin(db *gorm.DB, username, password string) error {
 	username = strings.TrimSpace(username)
-	if username == "" || len(username) > 80 || len(password) < 12 || len(password) > 72 {
-		return errors.New("ADMIN_USERNAME and ADMIN_PASSWORD are required together; password must be 12–72 bytes")
+	if username == "" || len(username) > 80 || password == "" {
+		return errors.New("set ADMIN_USERNAME (up to 80 bytes) and a nonempty ADMIN_PASSWORD together")
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	account := adminAccount{Username: username, PasswordHash: string(hash), Role: "admin", Status: "active"}
+	account := adminAccount{Username: username, PasswordHash: hashPassword(password), Role: "admin", Status: "active"}
 	return db.Table("admin_user").Clauses(clause.OnConflict{DoNothing: true}).Create(&account).Error
 }
 
 func (s server) adminLogin(c *gin.Context) {
 	var input struct {
 		Username string `json:"username" binding:"required,max=80"`
-		Password string `json:"password" binding:"required,max=72"`
+		Password string `json:"password" binding:"required"`
 	}
 	if !bindJSON(c, &input) {
 		return
@@ -59,9 +54,9 @@ func (s server) adminLogin(c *gin.Context) {
 	}
 	hash := account.PasswordHash
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		hash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
+		hash = passwordFallbackHash
 	}
-	validPassword := bcrypt.CompareHashAndPassword([]byte(hash), []byte(input.Password)) == nil
+	validPassword := matchesPassword(hash, input.Password)
 	if err != nil || !validPassword || account.Status != "active" {
 		fail(c, http.StatusUnauthorized, 401, "账号或密码错误")
 		return
@@ -69,7 +64,23 @@ func (s server) adminLogin(c *gin.Context) {
 	token := rand.Text()
 	expiresAt := time.Now().UTC().Add(8 * time.Hour)
 	session := adminSession{AdminID: account.ID, TokenDigest: tokenDigest(token), ExpiresAt: expiresAt}
-	if err := db.Table("admin_session").Create(&session).Error; err != nil {
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var current adminAccount
+		if err := tx.Table("admin_user").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", account.ID).Take(&current).Error; err != nil {
+			return err
+		}
+		if current.Status != "active" || current.PasswordHash != hash {
+			return gorm.ErrRecordNotFound
+		}
+		account = current
+		return tx.Table("admin_session").Create(&session).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		fail(c, http.StatusUnauthorized, 401, "账号或密码错误")
+		return
+	}
+	if err != nil {
 		internalError(c, err)
 		return
 	}
@@ -83,12 +94,12 @@ func tokenDigest(token string) string {
 }
 
 func (s server) requireAdmin(c *gin.Context) {
-	auth := strings.Fields(c.GetHeader("Authorization"))
-	if len(auth) != 2 || !strings.EqualFold(auth[0], "Bearer") || len(auth[1]) > 128 {
+	token := bearerToken(c)
+	if token == "" {
 		fail(c, http.StatusUnauthorized, 401, "请先登录")
 		return
 	}
-	digest := tokenDigest(auth[1])
+	digest := tokenDigest(token)
 	var account adminAccount
 	err := s.db.WithContext(c.Request.Context()).Table("admin_session AS session").
 		Select("account.id, account.username, account.role, account.status").
