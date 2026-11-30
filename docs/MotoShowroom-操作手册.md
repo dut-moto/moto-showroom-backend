@@ -1,17 +1,17 @@
 # MotoShowroom 操作手册
 
-适用版本 v0.3，含模拟数据分析和模型解读接口。更新于 2026 年 11 月 30 日。
+适用版本 v0.3，含模拟数据分析、模型解读和 AI 车型顾问接口。更新于 2026 年 11 月 30 日。
 
 ## 1. 系统功能
 
 | 入口 | 当前功能 |
 | --- | --- |
 | 小程序游客 | 浏览 Banner、新车资讯、车型及图集和活动。支持车型关键词、车系和价格筛选。车型详情可拨打配置的客服电话。 |
-| 小程序用户 | 预设账号登录与退出、收藏与取消收藏、查看个人资料和自己的收藏及报名、使用账号预置联系方式报名。 |
+| 小程序用户 | 预设账号登录与退出、收藏与取消收藏、查看个人资料和自己的收藏及报名、使用账号预置联系方式报名。接入 AI 顾问的小程序可在登录后咨询车型和选车问题。 |
 | 运营后台 | 管理和发布车型、Banner、资讯、活动，上传图片，查看脱敏报名名单，查看模拟 PV、模块访问和停留时长、报名漏斗。已配置模型时可生成分析解读。 |
 | 管理员 | 拥有运营权限，可管理后台账号及角色、启用或禁用小程序用户，导出含完整联系方式的报名 CSV。 |
 
-备用微信登录、手机号授权和 AI 车型客服在后续版本交付。图表使用模拟数据。本地演示可用 JPEG、PNG 文件上传，腾讯云 COS 和真实分析模型各需对应配置。
+备用微信登录和手机号授权在后续版本交付。图表使用模拟数据。本地演示可用 JPEG、PNG 文件上传，腾讯云 COS、图表解读和 AI 车型顾问各需对应配置。
 
 ## 2. 配置与启动
 
@@ -41,6 +41,7 @@ test -f .env || (umask 077 && cp .env.example .env)
 | `CONTACT_PHONE`、`MEDIA_DIR` | 填入拨号用的客服电话。`MEDIA_DIR` 默认是 `var/media`，用于保存本地上传的图片。 |
 | `COS_BUCKET_URL`、`COS_SECRET_ID`、`COS_SECRET_KEY` | 可选。三项配齐后，新上传文件保存到 COS 的 `motoshowroom/` 目录。确保浏览器和小程序可以读取图片地址。 |
 | `ANALYSIS_ENDPOINT`、`ANALYSIS_MODEL`、`ANALYSIS_API_KEY` | 可选。模板使用 DeepSeek 官方接口 `https://api.deepseek.com/chat/completions` 和 `deepseek-flash` 模型。从 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建 API Key，只填入本地 `.env` 的 `ANALYSIS_API_KEY`。修改后重新加载 `.env` 并重启 Go 服务。 |
+| `ADVISOR_ENDPOINT`、`ADVISOR_MODEL`、`ADVISOR_API_KEY` | 可选。三项配齐后启用小程序 AI 车型顾问。模板使用 `https://api.deepseek.com/chat/completions` 和 `deepseek-flash`。模型需支持 [JSON 输出](https://api-docs.deepseek.com/guides/json_mode/)。API Key 填入本地 `.env`，重新加载并重启 Go 服务。 |
 
 管理员和小程序密码可以使用任意非空长度，API 仍受通用 JSON 请求体大小限制。已有 bcrypt 密码可以继续登录。管理员在编辑表单中把密码留空时，账号保留原密码。改密后需要用新密码重新登录。
 
@@ -74,6 +75,8 @@ go run ./cmd/server
 从首页进入资讯和车型，从「车型」测试关键词、车系和价格筛选，再进入详情查看图集。在「我的」使用 `demo_a` 登录，执行收藏、取消收藏和活动报名。切换到 `demo_b` 检查收藏和报名记录按账号隔离。「我的」可退出登录，活动页面可查看报名状态。
 
 真机联调需要手机可访问的 API 地址。体验版把 `trial` 指向已配置合法域名的 HTTPS 服务，并使用自己的微信 AppID。正式版使用 `release`。
+
+接入顾问接口的聊天页使用现有小程序账号登录。顾问将本轮问题、客户端提交的聊天历史和已上架车型的名称、车系、参考价及参数发送给配置的模型服务。每个账号在单个后端进程内每分钟最多尝试 6 次，同时可处理 1 次请求。车型资料上限为 100 款、序列化后 200 KB，单次处理超时为 25 秒。
 
 ## 5. 接口检查命令
 
@@ -119,6 +122,14 @@ unset manual_admin_password manual_app_password
 curl -fsS -H "Authorization: Bearer $admin_token" "$api_origin/api/v1/admin/me" | jq .
 curl -fsS -H "Authorization: Bearer $app_token" "$api_origin/api/v1/app/me" | jq .
 curl -fsS -H "Authorization: Bearer $admin_token" "$api_origin/api/v1/admin/analytics/overview" | jq .
+```
+
+AI 车型顾问配置完成后，可以用小程序令牌提问。问题最多 1000 字，`activeBikeId` 传 0 表示未指定车型，`history` 最多传 10 条 `user` 或 `assistant` 消息，单条最多 4000 字，合计最多 16000 字。成功响应包含 `text`、`bikeIds` 和 `activeBikeId`。执行下面的命令会向已配置的模型服务发送上述咨询数据。
+
+```bash
+curl -fsS -H "Authorization: Bearer $app_token" -H 'Content-Type: application/json' \
+  -d '{"question":"有哪些适合新手的车型？","activeBikeId":0,"history":[]}' \
+  "$api_origin/api/v1/app/advisor/chat" | jq .
 ```
 
 收藏和报名命令会写入当前库。把 `bike_id` 改成测试车型 ID，把 `activity_id` 改成当前可报名的测试活动 ID。运行前可用上一段列表命令查看 ID。
@@ -190,7 +201,7 @@ go vet ./...
 )
 ```
 
-测试覆盖车型和首页内容、旧密码兼容、新建短密码和长密码、改密撤销会话、收藏去重与账号隔离、活动并发名额和重复报名、用户禁用、CSV 权限、上传、后台静态资源、模拟分析和 COS 请求。
+测试覆盖车型和首页内容、旧密码兼容、新建短密码和长密码、改密撤销会话、收藏去重与账号隔离、活动并发名额和重复报名、用户禁用、CSV 权限、上传、后台静态资源、模拟分析和 COS 请求。AI 顾问用例通过本地模拟模型服务验证登录、限流、车型筛选和异常响应。
 
 ## 7. 常见问题
 
@@ -202,6 +213,7 @@ go vet ./...
 | 小程序请求失败 | 检查 `/healthz`、开发配置 `develop` 的地址和微信开发者工具的本地请求设置。 |
 | 无法报名 | 检查登录状态、账号是否有联系方式、活动是否已发布、是否处于报名窗口，以及剩余名额。 |
 | 无法生成模型解读 | 核对分析地址、模型名、API Key，并确认 Go 服务能访问 `api.deepseek.com`。模拟图表可单独使用。 |
+| AI 车型顾问不可用 | `401` 时重新登录小程序，`429` 时稍后重试，`503` 时检查 `ADVISOR_*` 和资料容量，`502` 时检查模型服务和 JSON 输出支持。 |
 
 用以下命令查看 MySQL 容器、端口和日志。
 

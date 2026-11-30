@@ -1,6 +1,6 @@
 # MotoShowroom Backend
 
-MotoShowroom 的 Go API。v0.3 支持小程序浏览、账号登录、收藏和活动报名，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析与可配置的模型解读。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
+MotoShowroom 的 Go API。v0.3 支持小程序浏览、账号登录、收藏和活动报名，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析、模型解读和 AI 车型顾问接口。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
 
 首次使用、后台演示、小程序联调和完整测试命令见 [MotoShowroom 操作手册](docs/MotoShowroom-操作手册.md)。功能、配置或测试方式变动时同步更新手册。
 
@@ -39,7 +39,9 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 
 建议在小程序中用 A 收藏并报名，再切换到 B 检查个人记录。在后台活动页打开对应名单，确认人数，与小程序结果一致。普通运营账号可以查看脱敏名单，管理员可以导出含联系方式的 CSV。活动起止时间就是当前报名窗口，截止时间不含。后台须在活动开始前完成发布配置。
 
-数据分析以北京时间统计模拟会话，图表包含每日 PV、模块访问与平均停留，以及报名漏斗。`.env.example` 已配置 DeepSeek 官方 Chat Completions 地址和 `deepseek-flash` 模型。在本地 `.env` 填好 `ANALYSIS_API_KEY` 并重启服务后，可以生成图表解读。图表独立于模型调用。备用微信登录、微信手机号授权和 AI 车型客服排在后续版本。
+数据分析以北京时间统计模拟会话，图表包含每日 PV、模块访问与平均停留，以及报名漏斗。`.env.example` 已配置 DeepSeek 官方 Chat Completions 地址和 `deepseek-flash` 模型。在本地 `.env` 填好 `ANALYSIS_API_KEY` 并重启服务后，可以生成图表解读。图表独立于模型调用。备用微信登录和微信手机号授权排在后续版本。
+
+AI 车型顾问使用独立的 `ADVISOR_ENDPOINT`、`ADVISOR_MODEL` 和 `ADVISOR_API_KEY` 配置。启用后，已登录的小程序用户可以按车型、预算或参数提问，服务端每次查询已上架车型，再用模型生成回答。请求示例和限制见[操作手册](docs/MotoShowroom-操作手册.md#5-接口检查命令)。
 
 ## 当前接口
 
@@ -51,6 +53,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 | GET | 小程序 `/bikes` | 公开车型分页，支持 `keyword`、`series`、`minPrice`、`maxPrice` |
 | GET | 小程序 `/bikes/{id}` | 返回已上架车型、参数、图集、客服电话及登录用户的收藏状态 |
 | POST | 小程序 `/auth/login`、`/auth/logout` | 用户名与密码登录、撤销小程序会话 |
+| POST | 小程序 `/advisor/chat` | 根据已上架车型生成选车回答，支持携带历史和当前车型 |
 | GET | 小程序 `/me`、`/me/favorites`、`/me/signups` | 个人资料、收藏和报名记录 |
 | POST、DELETE | 小程序 `/favorites`、`/favorites/{id}` | 收藏、取消收藏 |
 | GET | 小程序 `/activities`、`/activities/{id}` | 公开活动列表、详情及报名状态 |

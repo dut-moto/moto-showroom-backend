@@ -84,6 +84,11 @@ func run() error {
 	handler := api.New(db, os.Getenv("CONTACT_PHONE"), api.Options{
 		COSImages: cosImages,
 		MediaDir:  mediaDir,
+		Advisor: api.AdvisorConfig{
+			Endpoint: os.Getenv("ADVISOR_ENDPOINT"),
+			APIKey:   os.Getenv("ADVISOR_API_KEY"),
+			Model:    os.Getenv("ADVISOR_MODEL"),
+		},
 		Analysis: api.AnalysisConfig{
 			Endpoint: os.Getenv("ANALYSIS_ENDPOINT"),
 			APIKey:   os.Getenv("ANALYSIS_API_KEY"),
@@ -93,7 +98,7 @@ func run() error {
 	server := &http.Server{
 		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-		WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
+		WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

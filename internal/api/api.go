@@ -14,11 +14,13 @@ import (
 )
 
 type server struct {
-	db           *gorm.DB
-	contactPhone string
-	mediaDir     string
-	cosImages    *COSImages
-	analysis     AnalysisConfig
+	db            *gorm.DB
+	contactPhone  string
+	mediaDir      string
+	cosImages     *COSImages
+	analysis      AnalysisConfig
+	advisor       AdvisorConfig
+	advisorLimits *advisorLimiter
 }
 
 type pageQuery struct {
@@ -40,14 +42,16 @@ type Options struct {
 	MediaDir  string
 	COSImages *COSImages
 	Analysis  AnalysisConfig
+	Advisor   AdvisorConfig
 }
 
 func New(db *gorm.DB, contactPhone string, options ...Options) http.Handler {
-	s := server{db: db, contactPhone: contactPhone}
+	s := server{db: db, contactPhone: contactPhone, advisorLimits: &advisorLimiter{}}
 	if len(options) > 0 {
 		s.mediaDir = options[0].MediaDir
 		s.cosImages = options[0].COSImages
 		s.analysis = options[0].Analysis
+		s.advisor = options[0].Advisor
 	}
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -67,6 +71,7 @@ func New(db *gorm.DB, contactPhone string, options ...Options) http.Handler {
 	app.POST("/auth/login", s.appLogin)
 	appAuth := app.Group("", s.appAuth(true))
 	appAuth.GET("/me", s.appMe)
+	appAuth.POST("/advisor/chat", s.advisorChat)
 	appAuth.POST("/auth/logout", s.appLogout)
 	appAuth.POST("/favorites", s.addFavorite)
 	appAuth.DELETE("/favorites/:id", s.removeFavorite)
