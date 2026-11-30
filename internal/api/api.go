@@ -68,6 +68,7 @@ func New(db *gorm.DB, contactPhone string, options ...Options) http.Handler {
 	app.GET("/bikes/:id", s.appAuth(false), s.getBike)
 	app.GET("/activities", s.appAuth(false), s.activities(false))
 	app.GET("/activities/:id", s.appAuth(false), s.activityDetail(false))
+	app.POST("/auth/register", s.appRegister)
 	app.POST("/auth/login", s.appLogin)
 	appAuth := app.Group("", s.appAuth(true))
 	appAuth.GET("/me", s.appMe)
@@ -77,6 +78,7 @@ func New(db *gorm.DB, contactPhone string, options ...Options) http.Handler {
 	appAuth.DELETE("/favorites/:id", s.removeFavorite)
 	appAuth.GET("/me/favorites", s.listFavorites)
 	appAuth.POST("/activities/:id/signups", s.signUp)
+	appAuth.DELETE("/activities/:id/signups", s.cancelSignup)
 	appAuth.GET("/me/signups", s.mySignups)
 
 	admin := router.Group("/api/v1/admin")

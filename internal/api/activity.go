@@ -32,16 +32,20 @@ type activityView struct {
 	IsSignedUp   bool   `json:"isSignedUp"`
 }
 
-const activityColumns = "a.*, (SELECT COUNT(*) FROM signup WHERE activity_id = a.id) AS signup_count"
+const (
+	signupConfirmed = "confirmed"
+	signupCancelled = "cancelled"
+	activityColumns = "a.*, (SELECT COUNT(*) FROM signup WHERE activity_id = a.id AND status = '" + signupConfirmed + "') AS signup_count"
+)
 
 func (item *activityView) phase(now time.Time) {
 	switch {
 	case item.Status != published:
 		item.SignupStatus = "unavailable"
-	case now.Before(item.StartAt):
-		item.SignupStatus = "not_started"
 	case !now.Before(item.EndAt):
 		item.SignupStatus = "ended"
+	case !now.Before(item.StartAt):
+		item.SignupStatus = "unavailable"
 	case item.SignupCount >= item.Quota:
 		item.SignupStatus = "full"
 	default:
@@ -56,7 +60,7 @@ func (s server) activityQuery(c *gin.Context, admin bool) (*gorm.DB, string) {
 		query = query.Where("a.status = ?", published)
 	}
 	if user := currentAppUser(c); user.ID != 0 {
-		query = query.Joins("LEFT JOIN signup AS viewer ON viewer.activity_id = a.id AND viewer.user_id = ?", user.ID)
+		query = query.Joins("LEFT JOIN signup AS viewer ON viewer.activity_id = a.id AND viewer.user_id = ? AND viewer.status = ?", user.ID, signupConfirmed)
 		columns += ", (viewer.id IS NOT NULL) AS is_signed_up"
 	}
 	return query, columns
@@ -111,11 +115,31 @@ var (
 )
 
 type Signup struct {
-	ID         uint64    `json:"signupId"`
-	ActivityID uint64    `json:"activityId"`
-	UserID     uint64    `json:"userId,omitempty"`
-	Phone      string    `json:"-"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID          uint64     `json:"signupId"`
+	ActivityID  uint64     `json:"activityId"`
+	UserID      uint64     `json:"userId,omitempty"`
+	Phone       string     `json:"-"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	Status      string     `json:"status"`
+	CancelledAt *time.Time `json:"cancelledAt,omitempty"`
+}
+
+func lockActivity(tx *gorm.DB, id uint64) (Activity, error) {
+	var item Activity
+	err := tx.Table("activity").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&item).Error
+	return item, err
+}
+
+func confirmedSignups(tx *gorm.DB, id uint64) *gorm.DB {
+	return tx.Table("signup").Where("activity_id = ? AND status = ?", id, signupConfirmed)
+}
+
+func signupResponse(c *gin.Context, record Signup) {
+	data := gin.H{"signupId": record.ID, "activityId": record.ActivityID, "status": record.Status, "createdAt": record.CreatedAt}
+	if record.CancelledAt != nil {
+		data["cancelledAt"] = record.CancelledAt
+	}
+	ok(c, data)
 }
 
 func (s server) signUp(c *gin.Context) {
@@ -129,19 +153,18 @@ func (s server) signUp(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		var item activityView
-		if err := tx.Table("activity").Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", id).Take(&item.Activity).Error; err != nil {
+		activity, err := lockActivity(tx, id)
+		if err != nil {
 			return err
 		}
-		var existing int64
-		if err := tx.Table("signup").Where("activity_id = ? AND user_id = ?", id, user.ID).Count(&existing).Error; err != nil {
+		if err := tx.Table("signup").Where("activity_id = ? AND user_id = ?", id, user.ID).Find(&record).Error; err != nil {
 			return err
 		}
-		if existing != 0 {
+		if record.Status == signupConfirmed {
 			return errAlreadySigned
 		}
 		now := time.Now().UTC().Truncate(time.Millisecond)
+		item := activityView{Activity: activity}
 		item.phase(now)
 		if item.SignupStatus != "open" {
 			return errActivityClosed
@@ -149,14 +172,20 @@ func (s server) signUp(c *gin.Context) {
 		if user.Phone == "" {
 			return errPhoneMissing
 		}
-		if err := tx.Table("signup").Where("activity_id = ?", id).Count(&item.SignupCount).Error; err != nil {
+		if err := confirmedSignups(tx, id).Count(&item.SignupCount).Error; err != nil {
 			return err
 		}
 		if item.SignupCount >= item.Quota {
 			return errActivityFull
 		}
-		record = Signup{ActivityID: id, UserID: user.ID, Phone: user.Phone, CreatedAt: now}
-		return tx.Table("signup").Create(&record).Error
+		record = Signup{
+			ID: record.ID, ActivityID: id, UserID: user.ID, Phone: user.Phone, CreatedAt: now, Status: signupConfirmed,
+		}
+		if record.ID == 0 {
+			return tx.Table("signup").Create(&record).Error
+		}
+		return tx.Table("signup").Where("id = ?", record.ID).
+			Select("phone", "created_at", "status", "cancelled_at").Updates(&record).Error
 	})
 	switch {
 	case errors.Is(err, errAlreadySigned), errors.Is(err, gorm.ErrDuplicatedKey):
@@ -170,18 +199,58 @@ func (s server) signUp(c *gin.Context) {
 	case err != nil:
 		appWriteError(c, err, "活动不存在")
 	default:
-		ok(c, gin.H{"signupId": record.ID, "activityId": id, "status": "confirmed", "createdAt": record.CreatedAt})
+		signupResponse(c, record)
+	}
+}
+
+func (s server) cancelSignup(c *gin.Context) {
+	id, valid := resourceID(c)
+	if !valid {
+		return
+	}
+	var record Signup
+	err := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		user, err := lockActiveUser(tx, currentAppUser(c).ID)
+		if err != nil {
+			return err
+		}
+		activity, err := lockActivity(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.Table("signup").Where("activity_id = ? AND user_id = ?", id, user.ID).Take(&record).Error; err != nil {
+			return err
+		}
+		if record.Status == signupCancelled {
+			return nil
+		}
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		if !now.Before(activity.StartAt) {
+			return errActivityClosed
+		}
+		record.Status = signupCancelled
+		record.CancelledAt = &now
+		return tx.Table("signup").Where("id = ?", record.ID).
+			Select("status", "cancelled_at").Updates(&record).Error
+	})
+	switch {
+	case errors.Is(err, errActivityClosed):
+		conflict(c, 1004, "活动已开始，无法取消报名")
+	case err != nil:
+		appWriteError(c, err, "活动或报名记录不存在")
+	default:
+		signupResponse(c, record)
 	}
 }
 
 type signupItem struct {
 	Signup
-	Title          string `json:"title"`
-	ActivityStatus string `json:"activityStatus"`
-	Status         string `json:"status"`
-	Username       string `json:"username,omitempty"`
-	Nickname       string `json:"nickname,omitempty"`
-	PhoneMasked    string `json:"phoneMasked,omitempty"`
+	Title           string    `json:"title"`
+	ActivityStatus  string    `json:"activityStatus"`
+	ActivityStartAt time.Time `json:"activityStartAt"`
+	Username        string    `json:"username,omitempty"`
+	Nickname        string    `json:"nickname,omitempty"`
+	PhoneMasked     string    `json:"phoneMasked,omitempty"`
 }
 
 func signupQuery(db *gorm.DB) *gorm.DB {
@@ -189,7 +258,7 @@ func signupQuery(db *gorm.DB) *gorm.DB {
 		Joins("JOIN app_user AS u ON u.id = s.user_id")
 }
 
-const signupColumns = "s.id, s.activity_id, s.created_at, a.title, a.status AS activity_status, 'confirmed' AS status"
+const signupColumns = "s.id, s.activity_id, s.created_at, s.status, s.cancelled_at, a.title, a.status AS activity_status, a.start_at AS activity_start_at"
 
 func (s server) mySignups(c *gin.Context) {
 	var paging pageQuery
@@ -238,13 +307,11 @@ func (s server) saveActivity(update bool) gin.HandlerFunc {
 			if !update {
 				return tx.Table("activity").Create(&item).Error
 			}
-			var current Activity
-			if err := tx.Table("activity").Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("id = ?", id).Take(&current).Error; err != nil {
+			if _, err := lockActivity(tx, id); err != nil {
 				return err
 			}
 			var count int64
-			if err := tx.Table("signup").Where("activity_id = ?", id).Count(&count).Error; err != nil {
+			if err := confirmedSignups(tx, id).Count(&count).Error; err != nil {
 				return err
 			}
 			if item.Quota < count {
@@ -277,7 +344,7 @@ func (s server) adminSignups(export bool) gin.HandlerFunc {
 			notFound(c, err, "活动不存在")
 			return
 		}
-		query := signupQuery(db).Where("s.activity_id = ?", id)
+		query := signupQuery(db).Where("s.activity_id = ? AND s.status = ?", id, signupConfirmed)
 		columns := signupColumns + ", s.user_id, s.phone, COALESCE(u.username, '') AS username, u.nickname"
 		if export {
 			rows, err := query.Select(columns).Order("s.id ASC").Rows()

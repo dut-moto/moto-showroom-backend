@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS signup (
     user_id BIGINT UNSIGNED NOT NULL,
     phone VARCHAR(32) NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    status ENUM('confirmed','cancelled') NOT NULL DEFAULT 'confirmed',
+    cancelled_at DATETIME(3) NULL,
     UNIQUE KEY signup_activity_user (activity_id, user_id),
     INDEX signup_history (user_id, created_at, id),
     FOREIGN KEY (activity_id) REFERENCES activity(id),

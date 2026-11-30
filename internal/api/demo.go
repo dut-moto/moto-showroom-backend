@@ -53,8 +53,9 @@ func SeedDemoCatalog(db *gorm.DB, now time.Time) error {
 			if count != 0 {
 				continue
 			}
+			start := now.UTC().AddDate(0, 0, 7+index)
 			item := Activity{Title: title, Cover: demoCover, Description: "实训演示活动。", Location: "MotoShowroom 展厅",
-				StartAt: now.UTC().Add(-time.Hour), EndAt: now.UTC().AddDate(0, 0, 7+index), Quota: int64(10 + index*5), Status: published}
+				StartAt: start, EndAt: start.Add(2 * time.Hour), Quota: int64(10 + index*5), Status: published}
 			if err := tx.Table("activity").Create(&item).Error; err != nil {
 				return err
 			}

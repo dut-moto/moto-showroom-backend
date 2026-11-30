@@ -102,6 +102,34 @@ func TestFeaturesMySQL(t *testing.T) {
 	tokenB := login(client, usernameB, appPassword)["token"].(string)
 	userID := int64(sessionA["user"].(map[string]any)["id"].(float64))
 
+	t.Run("register and sign in with an existing contact number", func(t *testing.T) {
+		const phone = "13900000001"
+		path := client + "/auth/register"
+		username := fmt.Sprintf("feature-register-%d", runID)
+		registration := func(username, phone, password string) string {
+			return fmt.Sprintf(`{"username":%q,"phone":%q,"password":%q}`, username, phone, password)
+		}
+		for _, input := range []string{
+			registration(" ", phone, "x"),
+			registration(username, "123", "x"),
+			registration(username, phone, ""),
+		} {
+			request(t, api, "POST", path, "", input, 400)
+		}
+		session := request(t, api, "POST", path, "", registration(" "+username+" ", " "+phone+" ", "x"), 200)
+		account := session["user"].(map[string]any)
+		if account["username"] != username || account["nickname"] != username || account["hasPhone"] != true ||
+			account["phoneMasked"] != "139****0001" || account["phone"] != nil || session["expiresAt"] == nil {
+			t.Fatalf("unexpected registration session: %v", account)
+		}
+		request(t, api, "GET", client+"/me", session["token"].(string), "", 200)
+		if status, code := runAPI(api, "POST", path, "", registration(username, phone, "different")); status != 409 || code != 1010 {
+			t.Fatalf("duplicate username got %d / %d", status, code)
+		}
+		request(t, api, "POST", path, "", registration(username+"-other", phone, "x"), 200)
+		login(client, username, "x")
+	})
+
 	t.Run("demo passwords shorter and longer than the former limits", func(t *testing.T) {
 		tx := db.Begin()
 		if tx.Error != nil {
@@ -169,7 +197,8 @@ func TestFeaturesMySQL(t *testing.T) {
 		}
 	})
 
-	start := time.Now().UTC().Add(-time.Hour)
+	now := time.Now().UTC()
+	start := now.Add(time.Hour)
 	end := start.Add(2 * time.Hour)
 	activityBody := func(label, status string, quota int, start, end time.Time) string {
 		return fmt.Sprintf(`{"title":%q,"cover":"https://example.com/photo.png","description":"测试","location":"展厅","startAt":%q,"endAt":%q,"quota":%d,"status":%q}`,
@@ -243,9 +272,72 @@ func TestFeaturesMySQL(t *testing.T) {
 		if status, code := runAPI(api, "PUT", admin+twoSeats, adminToken, activityBody("开放名额", "published", 1, start, end)); status != 409 || code != 1003 {
 			t.Fatalf("invalid quota adjustment got %d / %d", status, code)
 		}
-		ended := createActivity(t, "已截止", "published", 2, start.Add(-time.Hour), start)
+		ended := createActivity(t, "已截止", "published", 2, now.Add(-2*time.Hour), now.Add(-time.Hour))
 		if _, code := runAPI(api, "POST", client+ended+"/signups", winner, ""); code != 1004 {
 			t.Fatalf("ended activity accepted signup: %d", code)
+		}
+	})
+
+	t.Run("cancel releases capacity and keeps personal history", func(t *testing.T) {
+		path := createActivity(t, "允许取消", "published", 1, start, end)
+		signupPath := client + path + "/signups"
+		first := request(t, api, "POST", signupPath, tokenA, "", 200)
+		request(t, api, "DELETE", signupPath, "", "", 401)
+		request(t, api, "DELETE", signupPath, tokenB, "", 404)
+		cancelled := request(t, api, "DELETE", signupPath, tokenA, "", 200)
+		if cancelled["status"] != signupCancelled || cancelled["signupId"] != first["signupId"] || cancelled["cancelledAt"] == nil {
+			t.Fatalf("unexpected cancelled signup: %v", cancelled)
+		}
+		repeated := request(t, api, "DELETE", signupPath, tokenA, "", 200)
+		if repeated["cancelledAt"] != cancelled["cancelledAt"] {
+			t.Fatalf("repeated cancellation overwrote the timestamp: %v", repeated)
+		}
+		detail := request(t, api, "GET", client+path, tokenA, "", 200)
+		if detail["isSignedUp"] != false || detail["signupCount"] != float64(0) || detail["signupStatus"] != "open" {
+			t.Fatalf("cancellation did not free the seat: %v", detail)
+		}
+		history := request(t, api, "GET", client+"/me/signups?keyword=允许取消", tokenA, "", 200)
+		row := history["list"].([]any)[0].(map[string]any)
+		if row["status"] != signupCancelled || row["activityStartAt"] == nil || row["cancelledAt"] != cancelled["cancelledAt"] {
+			t.Fatalf("personal history lost the cancellation: %v", row)
+		}
+		adminList := request(t, api, "GET", admin+path+"/signups", adminToken, "", 200)
+		if adminList["total"] != float64(0) {
+			t.Fatalf("cancelled signup appeared on the admin roster: %v", adminList)
+		}
+		req := httptest.NewRequest("GET", admin+path+"/signups/export", nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, req)
+		if response.Code != 200 || strings.Count(response.Body.String(), "\n") != 1 {
+			t.Fatalf("cancelled signup appeared in CSV: %s", response.Body)
+		}
+		request(t, api, "POST", signupPath, tokenB, "", 200)
+		if _, code := runAPI(api, "POST", signupPath, tokenA, ""); code != 1003 {
+			t.Fatalf("rebooking ignored the available capacity: %d", code)
+		}
+		request(t, api, "DELETE", signupPath, tokenB, "", 200)
+		second := request(t, api, "POST", signupPath, tokenA, "", 200)
+		if second["status"] != signupConfirmed || second["signupId"] != first["signupId"] || second["cancelledAt"] != nil {
+			t.Fatalf("rebooking did not restore the signup: %v", second)
+		}
+		request(t, api, "PUT", admin+path, adminToken, activityBody("允许取消", "offline", 1, start, end), 200)
+		request(t, api, "DELETE", signupPath, tokenA, "", 200)
+	})
+
+	t.Run("activity start closes signup and cancellation", func(t *testing.T) {
+		path := createActivity(t, "开始即截止", "published", 2, start, end)
+		signupPath := client + path + "/signups"
+		request(t, api, "POST", signupPath, tokenA, "", 200)
+		request(t, api, "PUT", admin+path, adminToken, activityBody("开始即截止", "published", 2, now.Add(-time.Minute), end), 200)
+		for _, operation := range []struct{ method, token string }{{"POST", tokenB}, {"DELETE", tokenA}} {
+			if status, code := runAPI(api, operation.method, signupPath, operation.token, ""); status != 409 || code != 1004 {
+				t.Fatalf("%s after start got %d / %d", operation.method, status, code)
+			}
+		}
+		detail := request(t, api, "GET", client+path, tokenA, "", 200)
+		if detail["signupStatus"] != "unavailable" || detail["signupCount"] != float64(1) || detail["isSignedUp"] != true {
+			t.Fatalf("unexpected state for an ongoing activity: %v", detail)
 		}
 	})
 

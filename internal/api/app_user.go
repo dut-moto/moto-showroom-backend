@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -13,7 +14,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var errInactiveUser = errors.New("inactive app user")
+var (
+	errInactiveUser   = errors.New("inactive app user")
+	registrationPhone = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
+)
 
 type appUser struct {
 	ID           uint64 `json:"id"`
@@ -64,6 +68,41 @@ func BootstrapDemoUsers(db *gorm.DB, passwordA, passwordB string) error {
 	})
 }
 
+func (s server) appRegister(c *gin.Context) {
+	var input struct {
+		Username string `json:"username" binding:"required,max=80"`
+		Phone    string `json:"phone" binding:"required"`
+		Password string `json:"password" binding:"required"`
+	}
+	if !bindJSON(c, &input) {
+		return
+	}
+	username, phone := strings.TrimSpace(input.Username), strings.TrimSpace(input.Phone)
+	if username == "" || !registrationPhone.MatchString(phone) {
+		invalid(c, "请填写用户名和有效的 11 位手机号")
+		return
+	}
+	user := appUser{Username: username, Nickname: username, Phone: phone, PasswordHash: hashPassword(input.Password), Status: "active"}
+	var session gin.H
+	err := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table("app_user").Create(&user).Error; err != nil {
+			return err
+		}
+		var err error
+		session, err = createAppSession(tx, user)
+		return err
+	})
+	switch {
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		conflict(c, 1010, "用户名已被使用")
+	case err != nil:
+		internalError(c, err)
+	default:
+		c.Header("Cache-Control", "no-store")
+		ok(c, session)
+	}
+}
+
 func (s server) appLogin(c *gin.Context) {
 	var input struct {
 		Username string `json:"username" binding:"required,max=80"`
@@ -88,23 +127,31 @@ func (s server) appLogin(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, 401, "账号或密码错误")
 		return
 	}
-	token := rand.Text()
-	expiresAt := time.Now().UTC().Truncate(time.Millisecond).Add(8 * time.Hour)
-	session := appSession{UserID: user.ID, TokenDigest: tokenDigest(token), ExpiresAt: expiresAt}
+	var session gin.H
 	err = db.Transaction(func(tx *gorm.DB) error {
 		current, err := lockActiveUser(tx, user.ID)
 		if err != nil {
 			return err
 		}
-		user = current
-		return tx.Table("app_session").Create(&session).Error
+		session, err = createAppSession(tx, current)
+		return err
 	})
 	if err != nil {
 		appWriteError(c, err, "用户不存在")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	ok(c, gin.H{"token": token, "expiresAt": expiresAt, "user": user.profile()})
+	ok(c, session)
+}
+
+func createAppSession(tx *gorm.DB, user appUser) (gin.H, error) {
+	token := rand.Text()
+	expiresAt := time.Now().UTC().Truncate(time.Millisecond).Add(8 * time.Hour)
+	session := appSession{UserID: user.ID, TokenDigest: tokenDigest(token), ExpiresAt: expiresAt}
+	if err := tx.Table("app_session").Create(&session).Error; err != nil {
+		return nil, err
+	}
+	return gin.H{"token": token, "expiresAt": expiresAt, "user": user.profile()}, nil
 }
 
 func bearerToken(c *gin.Context) string {
