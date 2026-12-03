@@ -1,6 +1,6 @@
 # MotoShowroom 操作手册
 
-适用版本 v0.4.1，含账号注册、活动提前报名与取消、模拟数据分析、模型解读和 AI 车型顾问接口。更新于 2026 年 12 月 3 日。
+适用版本 v1.0，含账号注册、活动提前报名与取消、模拟数据分析、模型解读和 AI 车型顾问接口。更新于 2026 年 12 月 3 日。
 
 ## 1. 系统功能
 
@@ -57,11 +57,88 @@ go run ./cmd/server
 
 首次创建 MySQL 数据卷时会依次执行 `db/init` 中的 SQL。服务启动后会补建旧库所缺的功能表和报名状态字段，已有报名按「已确认」处理。Go 服务在前台运行，按 `Ctrl+C` 停止。需要同时停掉本地 MySQL 时执行 `docker compose stop mysql`，下次用 `docker compose up -d --wait mysql` 启动。
 
-### v0.4.1 演示
+### 账号与活动演示
 
 1. 在本地 `.env` 配好两个演示账号的密码和 `DEMO_SEED=true`，按上面的步骤启动服务。新建的演示活动可以立即报名。已有活动保留原有起止时间，若活动已开始，可在后台把开始时间和结束时间调到未来再演示。
 2. 用后台账号登录[运营后台](http://127.0.0.1:8080/admin/)。在小程序用 `demo_a` 收藏并报名，再切换到 `demo_b` 检查个人记录隔离。在后台打开活动报名名单，核对人数与小程序一致。若要演示新用户流程，可在小程序登录页注册。操作详见下文第 3、4 节。
 3. 在后台「数据分析」查看图表。演示 AI 解读时配置 `ANALYSIS_API_KEY`，演示小程序车型顾问时配置独立的 `ADVISOR_*`，加载新配置并重启后端。可用第 5 节的接口命令分别检查图表、解读和顾问问答。
+
+### 本地容器化与 Nginx 代理
+
+这套联调使用名为 `moto-showroom-proxy` 的独立 Compose 项目，自己的 MySQL 数据卷在首次启动时从 `db/init` 初始化。两个 Go 容器共用这个数据库和图片数据卷。默认只在宿主机的 `127.0.0.1:18081` 发布 Nginx。当前用 `go run` 启动的后端和它的演示库可并行使用。
+
+从后端根目录运行以下命令。Compose 会从项目根目录的 `.env` 读取数据库密码、可选的演示账号及模型配置。在容器中，Go 使用 `mysql:3306`，宿主机直跑时的 `MYSQL_DSN`、`HTTP_ADDR` 和 `MEDIA_DIR` 继续供原启动方式使用。可用 `PROXY_HTTP_PORT` 更改代理端口，修改后同步更改下文的访问地址。
+
+从旧环境恢复数据时，在 `.env` 中用 `PROXY_MYSQL_VOLUME` 和 `PROXY_MEDIA_VOLUME` 指定已还原的 Docker 卷。数据库卷应包含完整的 `moto_showroom` 库，图片卷中的文件名须与数据库里的 `/media/文件名` 一致。保留这两个配置，普通重启仍会使用迁移后的数据。两项留空时，Compose 会选择当前项目的默认卷。
+
+```bash
+proxy_compose=(docker compose -p moto-showroom-proxy -f compose.yaml -f compose.proxy.yaml)
+"${proxy_compose[@]}" config --quiet
+"${proxy_compose[@]}" build app-a
+"${proxy_compose[@]}" up -d --wait nginx
+curl -fsS http://127.0.0.1:18081/healthz
+```
+
+这时 Nginx 转发到 `app-a`。可打开 [代理后的运营后台](http://127.0.0.1:18081/admin/)，或将小程序的 `serviceOrigin` 临时指向 `http://127.0.0.1:18081` 在开发者工具里联调。用第 5 节的接口检查命令时，将 `api_origin` 设为相同地址。
+
+启动第二个 Go 实例后，多次请求健康接口，并在 Nginx 日志中查看 `upstream=` 是否出现两个容器地址。同一账号的令牌和本地上传的图片可由两个实例读取。
+
+```bash
+"${proxy_compose[@]}" up -d --wait app-b
+for i in {1..8}; do curl -fsS http://127.0.0.1:18081/healthz; printf '\n'; sleep 1; done
+"${proxy_compose[@]}" logs --tail=20 nginx
+"${proxy_compose[@]}" stop app-a
+curl -fsS http://127.0.0.1:18081/healthz
+"${proxy_compose[@]}" up -d --wait app-a
+```
+
+还可在停用 `app-a` 前登录一次，用原令牌复查「我的」和已上传的图片。对于 GET 和 HEAD，Nginx 遇到上游连接错误或超时会尝试另一实例。如果停机期间 Docker DNS 更新了实例列表，原请求的重试可能中断。代理自身产生 502 或 504 时，会按当前列表再选一次实例。Go 接口主动返回的业务响应直接透传。报名、上传等写请求只转发一次。
+
+修改代理配置后，在同一终端执行以下命令检查配置并平滑重载。随后可运行第 6 节的单实例停机测试。
+
+```bash
+"${proxy_compose[@]}" exec -T nginx nginx -t && "${proxy_compose[@]}" exec -T nginx nginx -s reload
+```
+
+重新构建后端镜像后，可用 `"${proxy_compose[@]}" up -d --wait` 重新创建服务。结束联调时，在同一终端运行 `"${proxy_compose[@]}" down` 停止服务并保留这套联调数据。
+
+### 云端部署与自动重启
+
+在云端项目目录中使用 Bash 加载三份 Compose 配置。MySQL、两个 Go 实例和 Nginx 都使用 `unless-stopped`。Docker 启动时会拉起先前运行的容器，手动停止的容器会保持停止。需要指定 MySQL 版本时，在云端 `.env` 设置 `CLOUD_MYSQL_VERSION`。
+
+```bash
+dc=(docker compose -p moto-showroom-proxy -f compose.yaml -f compose.proxy.yaml -f compose.cloud.yaml)
+"${dc[@]}" config --quiet
+# 先启动或验收已恢复的数据库
+"${dc[@]}" up -d --wait mysql
+# 从完整源码构建。已载入目标架构的 motoshowroom-backend:local-proxy 镜像时跳过下一行
+"${dc[@]}" build app-a
+# 恢复媒体文件到共享卷后启动全部服务
+"${dc[@]}" up -d --wait
+for id in $("${dc[@]}" ps -q); do
+  docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' "$id"
+done
+```
+
+### 公网 HTTPS 与车型顾问验收
+
+在 1Panel 的 OpenResty 站点 `api.mizukiharbor.top` 绑定该域名的 HTTPS 证书，将 `/api/v1/app/` 和 `/media/` 原样转发至 `http://127.0.0.1:18081`。从服务器外检查车型和封面：
+
+```bash
+origin=https://api.mizukiharbor.top
+cover=$(curl -fsS "$origin/api/v1/app/bikes?page=1&pageSize=1" | jq -er '.data.list[0].cover')
+curl -fsS -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$origin$cover"
+```
+
+图片应返回 HTTP 200 和 `image/jpeg` 或 `image/png`。在云端项目的 `.env` 填写 `ADVISOR_ENDPOINT`、`ADVISOR_MODEL`、`ADVISOR_API_KEY` 后，在上节定义了 `dc` 的 Bash 终端依次更新实例：
+
+```bash
+"${dc[@]}" config --quiet &&
+  "${dc[@]}" up -d --no-build --no-deps --wait app-a &&
+  "${dc[@]}" up -d --no-build --no-deps --wait app-b
+```
+
+登录小程序，在车型详情点击「咨询车型」，询问平台参考价并与详情页比对。后台图表解读使用独立的 `ANALYSIS_*` 配置。
 
 ## 3. 运营后台操作
 
@@ -78,13 +155,13 @@ go run ./cmd/server
 
 ## 4. 小程序使用和联调
 
-在微信开发者工具导入前端仓库 `moto-showroom-frontend` 并编译。API 地址由前端 `miniprogram/services/api.ts` 的 `serviceOrigin` 指定，默认是 `http://localhost:8080`。本地联调时可在开发者工具的本地设置里关闭合法域名、TLS 版本及 HTTPS 证书校验。
+在微信开发者工具导入前端仓库 `moto-showroom-frontend` 并编译。API 地址由前端 `miniprogram/services/api.ts` 的 `serviceOrigin` 指定，默认是 `https://api.mizukiharbor.top`。模拟器连接本地 Go 服务时可临时改为 `http://localhost:8080`，连接本地 Nginx 时使用 `http://localhost:18081`。
 
 从首页进入资讯和车型，从「车型」测试关键词、车系和价格筛选，再进入详情查看图集。在「我的」使用 `demo_a` 登录，执行收藏、取消收藏和活动报名。切换到 `demo_b` 检查收藏和报名记录按账号隔离。「我的」可退出登录，活动页面可查看报名状态。
 
 在登录页切换到注册，填写用户名、手机号和密码。注册成功后会自动登录。在开始时间尚未到达的活动详情或「我的报名」中取消报名，确认记录变为「已取消」。注册手机号用于活动联系，报名时服务端读取账号手机号并保存到本次报名记录。
 
-真机联调时，将 `serviceOrigin` 改为手机可访问的 HTTPS 服务地址，使用对应的微信 AppID 生成预览。在使用已注册小程序的体验版或正式版时，按该 AppID 的配置设置请求和图片所需的合法域名。
+真机验收使用默认 HTTPS 地址。按当前 AppID 的权限配置 request 和 downloadFile 合法域名，开启域名和证书校验后生成预览，在手机上检查车型列表、封面和详情图。
 
 登录后可按车型、预算或参数提问，调用 `POST /api/v1/app/advisor/chat`。顾问每次查询已上架车型，将名称、车系、参考价及参数连同本轮问题和客户端提交的聊天历史发送给配置的模型服务。每个账号在单个后端进程内每分钟最多尝试 6 次，同时可处理 1 次请求。车型资料上限为 100 款、序列化后 200 KB，单次处理超时为 25 秒。
 
@@ -230,6 +307,18 @@ go vet ./...
 
 测试覆盖车型和首页内容、新用户注册、旧密码兼容、新建短密码和长密码、改密撤销会话、收藏去重与账号隔离、活动提前报名、并发名额、取消与重新报名、用户禁用、CSV 权限、上传、后台静态资源、模拟分析和 COS 请求。AI 顾问用例通过本地模拟模型服务验证登录、限流、车型筛选和异常响应。
 
+### Nginx 单实例停机测试
+
+先按第 2 节启动 Nginx 和两个 Go 容器，确认本机有 `curl` 和 `jq`，再从后端根目录执行：
+
+```bash
+bash test/nginx-failover.sh
+```
+
+脚本从 Compose 读取 Nginx 的本机端口，通过代理请求公开车型列表，核对 HTTP 状态和响应结构。它分别停用 `app-a` 和 `app-b`，检查存活实例在停机期间能否继续提供查询，并在恢复后用 Nginx 日志核对两个实例都重新接收流量。执行失败或按 `Ctrl+C` 中断时，脚本会尝试恢复已被停用的容器。测试命令会短暂停用本地 Go 实例，仅发送读取请求。
+
+默认测试 `moto-showroom-proxy` 项目。若使用独立 Compose 项目联调，可把项目名称传给 `MOTO_PROXY_TEST_PROJECT`。
+
 ## 7. 常见问题
 
 | 症状 | 检查方式 |
@@ -237,7 +326,7 @@ go vet ./...
 | `MYSQL_DSN is required` | 用 `set -a`、`source .env`、`set +a` 加载后再执行 `go run`。 |
 | MySQL 报 `Error 1045` | 确认 DSN 中是现有库中 `moto` 的密码，端口和 `MYSQL_PORT` 相同。Docker 初始化变量在新卷首次启动时生效。 |
 | 后台登录失败 | 核对用户名与该账号当前的密码。修改初始化变量后重启只会补建新账号。 |
-| 小程序请求失败 | 检查 `/healthz`、开发配置 `develop` 的地址和微信开发者工具的本地请求设置。 |
+| 小程序请求失败 | 用第 2 节公网命令检查 HTTPS 入口和图片，再核对前端 `serviceOrigin` 与当前 AppID 的服务器域名。 |
 | 无法报名 | 检查小程序登录状态、账号是否有联系方式、活动是否已发布、开始时间是否仍在未来，以及剩余名额。 |
 | 无法生成模型解读 | 核对分析地址、模型名、API Key，并确认 Go 服务能访问 `api.deepseek.com`。模拟图表可单独使用。 |
 | AI 车型顾问不可用 | `401` 时重新登录小程序，`429` 时稍后重试，`503` 时检查 `ADVISOR_*` 和资料容量，`502` 时检查模型服务和 JSON 输出支持。 |

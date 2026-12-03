@@ -1,8 +1,8 @@
 # MotoShowroom Backend
 
-MotoShowroom 的 Go API。v0.4.1 支持小程序浏览、账号注册和登录、收藏、活动报名和取消，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析、模型解读和 AI 车型顾问接口。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
+MotoShowroom 的 Go API。v1.0 支持小程序浏览、账号注册和登录、收藏、活动报名和取消，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析、模型解读和 AI 车型顾问接口。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
 
-首次使用、小程序联调和完整测试命令见 [MotoShowroom 操作手册](docs/MotoShowroom-操作手册.md)。演示账号与操作流程见手册中的「v0.4.1 演示」一节。各次功能变更见 [更新日志](CHANGELOG.md)。
+首次使用、小程序联调和完整测试命令见 [MotoShowroom 操作手册](docs/MotoShowroom-操作手册.md)。演示账号与操作流程见手册中的「账号与活动演示」一节。各次功能变更见 [更新日志](CHANGELOG.md)。
 
 ## 目录结构
 
@@ -41,14 +41,22 @@ moto-showroom-backend/
 │       ├── 001_schema.sql          # 基础表和索引
 │       ├── 002_demo.sql            # 初始演示数据
 │       └── 003_features.sql        # 账号会话、收藏、活动与报名等表
+├── deploy/
+│   └── nginx/
+│       └── motoshowroom.conf        # 本地反向代理和双实例负载均衡
 ├── docs/
 │   ├── MotoShowroom-操作手册.md    # 配置、启动、操作与联调命令
 │   ├── MotoShowroom-需求文档-v0.1.md # 项目需求与当前接口契约
 │   └── moto-showroom-roadmap.html  # 版本与开发进度
+├── test/
+│   └── nginx-failover.sh            # 验证单个 Go 实例停机时的代理可用性
+├── .dockerignore                   # Docker 构建上下文范围
 ├── .env.example                    # 环境变量模板
 ├── .gitignore                      # Git 忽略规则
-├── AGENTS.md                       # 项目维护约定
+├── Dockerfile                      # 构建可运行的 Go 后端镜像
 ├── compose.yaml                    # 本地 MySQL 容器与数据卷配置
+├── compose.proxy.yaml              # Go 双实例和 Nginx 联调配置
+├── compose.cloud.yaml              # 云端容器自动重启与 MySQL 版本
 ├── go.mod                          # Go 模块及依赖版本
 ├── go.sum                          # Go 依赖校验值
 ├── CHANGELOG.md                    # 版本变更记录
@@ -83,6 +91,12 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/home
 curl -fsS 'http://127.0.0.1:8080/api/v1/app/bikes?minPrice=2000000&page=1&pageSize=10'
 curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 ```
+
+要验证 Go 容器和 Nginx 负载均衡，请使用「本地容器化与 Nginx 代理」流程。它通过 `http://127.0.0.1:18081` 提供服务，并使用独立的 MySQL 和图片数据卷。 [操作手册](docs/MotoShowroom-操作手册.md)
+
+## 云端入口
+
+小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口，并从同一域名的 `/media/` 加载图片。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
 
 ## 当前接口
 
