@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	errInactiveUser   = errors.New("inactive app user")
-	registrationPhone = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
+	errInactiveUser          = errors.New("inactive app user")
+	errInvalidAppCredentials = errors.New("invalid app credentials")
+	registrationPhone        = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
 )
 
 type appUser struct {
@@ -123,25 +124,37 @@ func (s server) appLogin(c *gin.Context) {
 		hash = passwordFallbackHash
 	}
 	valid := matchesPassword(hash, input.Password)
-	if err != nil || !valid || user.PasswordHash == "" || user.Status != "active" {
+	if err != nil || !valid || user.PasswordHash == "" {
 		fail(c, http.StatusUnauthorized, 401, "账号或密码错误")
 		return
 	}
 	var session gin.H
 	err = db.Transaction(func(tx *gorm.DB) error {
 		current, err := lockActiveUser(tx, user.ID)
+		if err != nil && !errors.Is(err, errInactiveUser) {
+			return err
+		}
+		// The locked row must still have the hash that was verified before revealing its status.
+		if current.PasswordHash != user.PasswordHash {
+			return errInvalidAppCredentials
+		}
 		if err != nil {
 			return err
 		}
 		session, err = createAppSession(tx, current)
 		return err
 	})
-	if err != nil {
-		appWriteError(c, err, "用户不存在")
-		return
+	switch {
+	case errors.Is(err, errInvalidAppCredentials):
+		fail(c, http.StatusUnauthorized, 401, "账号或密码错误")
+	case errors.Is(err, errInactiveUser):
+		fail(c, http.StatusForbidden, 1011, "账号已被停用，请联系管理员")
+	case err != nil:
+		internalError(c, err)
+	default:
+		c.Header("Cache-Control", "no-store")
+		ok(c, session)
 	}
-	c.Header("Cache-Control", "no-store")
-	ok(c, session)
 }
 
 func createAppSession(tx *gorm.DB, user appUser) (gin.H, error) {

@@ -415,7 +415,44 @@ func TestFeaturesMySQL(t *testing.T) {
 		userPath := fmt.Sprintf("/users/%d/status", userID)
 		request(t, api, "PUT", admin+userPath, adminToken, `{"status":"disabled"}`, 200)
 		request(t, api, "GET", client+"/me", tokenA, "", 401)
-		request(t, api, "POST", client+"/auth/login", "", loginBody(usernameA, appPassword), 401)
+		for _, tc := range []struct {
+			name, username, password string
+			status, code             int
+			message                  string
+		}{
+			{"disabled user with correct password", usernameA, appPassword, 403, 1011, "账号已被停用，请联系管理员"},
+			{"disabled user with wrong password", usernameA, "wrong", 401, 401, "账号或密码错误"},
+			{"active user with wrong password", usernameB, "wrong", 401, 401, "账号或密码错误"},
+			{"unknown user", usernameA + "-missing", appPassword, 401, 401, "账号或密码错误"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, client+"/auth/login",
+					strings.NewReader(loginBody(tc.username, tc.password)))
+				req.Header.Set("Content-Type", "application/json")
+				response := httptest.NewRecorder()
+				api.ServeHTTP(response, req)
+				var envelope struct {
+					Code    int
+					Message string
+					Data    json.RawMessage
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+					t.Fatal(err)
+				}
+				if response.Code != tc.status || envelope.Code != tc.code ||
+					envelope.Message != tc.message || string(envelope.Data) != "null" {
+					t.Fatalf("login: got HTTP %d and %s, want HTTP %d, code %d, message %q and null data",
+						response.Code, response.Body, tc.status, tc.code, tc.message)
+				}
+			})
+		}
+		var disabledSessions int64
+		if err := db.Table("app_session").Where("user_id = ?", userID).Count(&disabledSessions).Error; err != nil {
+			t.Fatal(err)
+		}
+		if disabledSessions != 0 {
+			t.Fatalf("disabled user has %d sessions, want 0", disabledSessions)
+		}
 		request(t, api, "PUT", admin+userPath, adminToken, `{"status":"active"}`, 200)
 		request(t, api, "GET", client+"/me", tokenA, "", 401)
 		refreshed := login(client, usernameA, appPassword)["token"].(string)
