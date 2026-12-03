@@ -18,6 +18,7 @@ type server struct {
 	contactPhone  string
 	mediaDir      string
 	cosImages     *COSImages
+	ossImages     *OSSImages
 	analysis      AnalysisConfig
 	advisor       AdvisorConfig
 	advisorLimits *advisorLimiter
@@ -41,6 +42,7 @@ func (p pageQuery) offset() int { return (p.Page - 1) * p.PageSize }
 type Options struct {
 	MediaDir  string
 	COSImages *COSImages
+	OSSImages *OSSImages
 	Analysis  AnalysisConfig
 	Advisor   AdvisorConfig
 }
@@ -50,6 +52,7 @@ func New(db *gorm.DB, contactPhone string, options ...Options) http.Handler {
 	if len(options) > 0 {
 		s.mediaDir = options[0].MediaDir
 		s.cosImages = options[0].COSImages
+		s.ossImages = options[0].OSSImages
 		s.analysis = options[0].Analysis
 		s.advisor = options[0].Advisor
 	}

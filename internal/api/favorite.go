@@ -82,6 +82,11 @@ func (s server) listFavorites(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	for i := range result.List {
+		if !s.signImage(c, &result.List[i].Cover) {
+			return
+		}
+	}
 	ok(c, result)
 }
 

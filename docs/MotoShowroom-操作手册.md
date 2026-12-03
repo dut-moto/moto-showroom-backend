@@ -120,6 +120,23 @@ for id in $("${dc[@]}" ps -q); do
 done
 ```
 
+### 香港 OSS 图片存储
+
+部署选型的网络实测见[雨云直出与香港 OSS 的图片加载性能](图片加载性能对比.md)。
+
+在云端项目目录创建权限为 `600` 的 `.env.oss`，填写以下四项。Compose 仅为两个 Go 实例加载此文件。直接运行 Go 时，在进程环境中提供相同变量。OSS 与腾讯 COS 任选其一。
+
+```dotenv
+OSS_REGION=cn-hongkong
+OSS_BUCKET=moto-showroom-hk
+OSS_ACCESS_KEY_ID=<RAM 用户的 ID>
+OSS_ACCESS_KEY_SECRET=<RAM 用户的 Secret>
+```
+
+从本地存储切换时，先将共享卷 `/app/media/` 下每张图片原名复制到桶内 `motoshowroom/` 前缀，设置对应的 JPEG 或 PNG 类型，禁止覆盖同名对象；读回并核对 SHA-256 后再切换。保留原卷。新版本镜像就绪后，在云端依次运行 `"${dc[@]}" up -d --no-build --no-deps --wait app-a` 和相同命令更新 `app-b`。核查切换期间新增的文件。
+
+后台上传返回稳定的 `/media/<文件名>` 供保存，后台编辑接口也保留此路径。小程序刷新首页、车型、收藏和活动时，API 为托管图片生成有效期 6 小时的 GET 签名地址；同一张展示图在同一个 UTC 三小时窗口内复用相同的 URL。两个实例通过共享卷中私有的 `.oss-display-links/` 目录复用签名；该目录只存临时链接。展示图由 OSS 等比缩至 1080 像素以内，JPEG 使用质量 78，PNG 保留透明度。图片响应允许设备私有缓存，业务 JSON 仍按请求获取。`/media/文件名` 通过 HTTP 302 跳转到原图。请求图片使用完整的签名 URL。RAM 身份需要对该前缀有 PutObject 和 GetObject 权限。若回退到只读本地卷的旧版本，须先将切换后新增的 OSS 图片补回卷中。
+
 ### 公网 HTTPS 与车型顾问验收
 
 在 1Panel 的 OpenResty 站点 `api.mizukiharbor.top` 绑定该域名的 HTTPS 证书，将 `/api/v1/app/` 和 `/media/` 原样转发至 `http://127.0.0.1:18081`。从服务器外检查车型和封面：
@@ -127,7 +144,8 @@ done
 ```bash
 origin=https://api.mizukiharbor.top
 cover=$(curl -fsS "$origin/api/v1/app/bikes?page=1&pageSize=1" | jq -er '.data.list[0].cover')
-curl -fsS -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$origin$cover"
+case "$cover" in /media/*) cover="$origin$cover" ;; esac
+curl -fsSL -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$cover"
 ```
 
 图片应返回 HTTP 200 和 `image/jpeg` 或 `image/png`。在云端项目的 `.env` 填写 `ADVISOR_ENDPOINT`、`ADVISOR_MODEL`、`ADVISOR_API_KEY` 后，在上节定义了 `dc` 的 Bash 终端依次更新实例：
@@ -144,7 +162,7 @@ curl -fsS -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$origin$cover"
 
 打开 [MotoShowroom 运营后台](http://127.0.0.1:8080/admin/)，使用后台账号登录。在左侧选择模块，右侧显示当前模块的操作内容。页面由 Go 服务提供。
 
-图片上传支持 5 MB 以内的 JPEG 和 PNG。默认保存到 `MEDIA_DIR`（`var/media`），小程序会将返回的相对图片路径补全为 API 地址。配置腾讯云 COS 后，新上传图片保存到桶的 `motoshowroom/` 目录，图片地址须能被浏览器和小程序读取。
+图片上传支持 5 MB 以内的 JPEG 和 PNG。云端启用 OSS 后由小程序直读签名 URL。未启用对象存储时保存到 `MEDIA_DIR`（`var/media`），小程序会将返回的相对图片路径补全为 API 地址。配置腾讯云 COS 后，新上传图片保存到桶的 `motoshowroom/` 目录，图片地址须能被浏览器和小程序读取。
 
 1. 在「车型」新增车型，填写名称、车系、价格、参数及图集。列表和编辑表单的价格单位为元，例如 `36800.50`，接口以整数分传输，例如 `3680050`。保存为「草稿」可留待确认，设为「已发布」后小程序才能访问。下架后公开详情返回 `404`。
 2. 在「首页 Banner」或「新车资讯」编辑首页内容，设置排序和关联车型后发布。点开关联车型，核对跳转。车型下架后，与其关联的内容会从公开首页隐藏。
