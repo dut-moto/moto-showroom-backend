@@ -65,15 +65,17 @@ moto-showroom-backend/
 
 微信小程序代码位于独立的 `moto-showroom-frontend` 仓库，通过 `/api/v1/app` 调用本仓库的后端。
 
+v1.0 使用共享卷直出托管图片。v1.0.1 增加私有 OSS 图片存储，北京方案在 `feature/oss-images-beijing`，香港备选方案在 `feature/oss-images-hk`。
+
 ## 本地启动
 
 需要 Go 1.26 和运行中的 Docker。以下命令从项目根目录执行。
 
 ```sh
-cp .env.example .env
+test -f .env || (umask 077 && cp .env.example .env)
 ```
 
-编辑 `.env`，替换数据库和管理员密码，确保 `MYSQL_DSN` 中的密码及端口与 Compose 配置一致。管理员密码必填。需要拨号联调时填入 `CONTACT_PHONE`。
+编辑 `.env`，替换数据库和管理员密码，确保 `MYSQL_DSN` 中的密码及端口与 Compose 配置一致。首次创建后台管理员时，同时配置用户名和密码。需要拨号联调时填入 `CONTACT_PHONE`。
 
 ```sh
 docker compose up -d --wait mysql

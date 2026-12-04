@@ -127,7 +127,8 @@ done
 ```bash
 origin=https://api.mizukiharbor.top
 cover=$(curl -fsS "$origin/api/v1/app/bikes?page=1&pageSize=1" | jq -er '.data.list[0].cover')
-curl -fsS -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$origin$cover"
+case "$cover" in /media/*) cover="$origin$cover" ;; esac
+curl -fsSL -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$cover"
 ```
 
 图片应返回 HTTP 200 和 `image/jpeg` 或 `image/png`。在云端项目的 `.env` 填写 `ADVISOR_ENDPOINT`、`ADVISOR_MODEL`、`ADVISOR_API_KEY` 后，在上节定义了 `dc` 的 Bash 终端依次更新实例：
