@@ -1,6 +1,6 @@
 # MotoShowroom 操作手册
 
-适用版本 v1.0，含账号注册、活动提前报名与取消、模拟数据分析、模型解读和 AI 车型顾问接口。更新于 2026 年 12 月 3 日。
+适用版本 v1.0.1，含私有 OSS 图片存储、账号注册、活动提前报名与取消、模拟数据分析、模型解读和 AI 车型顾问接口。更新于 2026 年 12 月 4 日。
 
 ## 1. 系统功能
 
@@ -11,7 +11,7 @@
 | 运营后台 | 管理和发布车型、Banner、资讯、活动，上传图片，查看脱敏报名名单，查看模拟 PV、模块访问和停留时长、报名漏斗。已配置模型时可生成分析解读。 |
 | 管理员 | 拥有运营权限，可管理后台账号及角色、启用或禁用小程序用户，导出含完整联系方式的报名 CSV。 |
 
-备用微信登录和手机号授权列入后续计划。图表使用模拟数据。本地演示可用 JPEG、PNG 文件上传，腾讯云 COS、图表解读和 AI 车型顾问各需对应配置。
+备用微信登录和手机号授权列入后续计划。图表使用模拟数据。本地演示可用 JPEG、PNG 文件上传，阿里云 OSS、腾讯云 COS、图表解读和 AI 车型顾问各需对应配置。
 
 ## 2. 配置与启动
 
@@ -111,22 +111,23 @@ dc=(docker compose -p moto-showroom-proxy -f compose.yaml -f compose.proxy.yaml 
 "${dc[@]}" config --quiet
 # 先启动或验收已恢复的数据库
 "${dc[@]}" up -d --wait mysql
-# 从完整源码构建。已载入目标架构的 motoshowroom-backend:oss-beijing 镜像时跳过下一行
+# 从当前分支构建；如已载入与该版本、目标架构及下表标签匹配的镜像，可跳过构建
 "${dc[@]}" build app-a
-# 恢复媒体文件到共享卷后启动全部服务
+# 启用 OSS 前，按下节配置凭证并完成原图迁移与校验，再启动全部服务
 "${dc[@]}" up -d --wait
 for id in $("${dc[@]}" ps -q); do
   docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' "$id"
 done
 ```
 
-### 北京 OSS 图片存储
+### v1.0.1 私有 OSS 图片存储
 
-本分支的云端 Compose 将两个 Go 实例指向北京桶 `moto-showroom`，使用 `motoshowroom-backend:oss-beijing` 镜像。RAM 用户需在 `acs:oss:*:*:moto-showroom/motoshowroom/*` 上拥有读写权限。区域测试应先用签名 GET 确认返回 HTTP 200 且可解码，再计入延迟样本。
+| 部署分支 | 地域 / 桶 | 云端 Go 镜像 |
+| --- | --- | --- |
+| `feature/oss-images-beijing` | `cn-beijing` / `moto-showroom` | `motoshowroom-backend:oss-beijing` |
+| `feature/oss-images-hk` | `cn-hongkong` / `moto-showroom-hk` | `motoshowroom-backend:local-proxy` |
 
-香港方案保留在 `feature/oss-images`。此前雨云与香港的网络实测见[雨云直出与香港 OSS 的图片加载性能](图片加载性能对比.md)。
-
-在云端项目目录创建权限为 `600` 的 `.env.oss`，填写以下四项。Compose 仅为两个 Go 实例加载此文件。直接运行 Go 时，在进程环境中提供相同变量。OSS 与腾讯 COS 任选其一。
+在项目根目录创建权限为 `600` 的 `.env.oss`，仅两个 Go 服务读取该文件。下例为北京配置。香港部署将前两项替换为表中的香港地域和桶名。北京分支的 `compose.cloud.yaml` 显式指定地域和桶，其值优先于 `.env.oss`。香港分支从 `.env.oss` 读取四项。直接运行 Go 时将四项导出到进程环境。启用 OSS 时清空腾讯 COS 配置。
 
 ```dotenv
 OSS_REGION=cn-beijing
@@ -134,6 +135,8 @@ OSS_BUCKET=moto-showroom
 OSS_ACCESS_KEY_ID=<RAM 用户的 ID>
 OSS_ACCESS_KEY_SECRET=<RAM 用户的 Secret>
 ```
+
+RAM 用户须具有目标桶 `motoshowroom/*` 对象的 `oss:PutObject` 和 `oss:GetObject` 权限。两地实测条件、下载时间和原图校验见[图片加载性能对比](图片加载性能对比.md)。
 
 从本地存储切换时，先将共享卷 `/app/media/` 下每张图片原名复制到桶内 `motoshowroom/` 前缀，设置对应的 JPEG 或 PNG 类型，禁止覆盖同名对象；读回并核对 SHA-256 后再切换。保留原卷。新版本镜像就绪后，在云端依次运行 `"${dc[@]}" up -d --no-build --no-deps --wait app-a` 和相同命令更新 `app-b`。核查切换期间新增的文件。
 
@@ -324,6 +327,8 @@ go vet ./...
   GIN_MODE=release go test -race ./... -count=1 -v
 )
 ```
+
+OSS 测试覆盖原图重定向、展示图缩放参数和跨实例签名缓存。
 
 测试覆盖车型和首页内容、新用户注册、旧密码兼容、新建短密码和长密码、改密撤销会话、收藏去重与账号隔离、活动提前报名、并发名额、取消与重新报名、用户禁用、CSV 权限、上传、后台静态资源、模拟分析和 COS 请求。AI 顾问用例通过本地模拟模型服务验证登录、限流、车型筛选和异常响应。
 
