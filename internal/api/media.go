@@ -25,7 +25,16 @@ func assetURL(value string) bool {
 }
 
 func (s server) serveImage(c *gin.Context) {
-	if s.mediaDir == "" || !localAsset.MatchString(c.Request.URL.Path) {
+	path := c.Request.URL.Path
+	if !localAsset.MatchString(path) {
+		fail(c, http.StatusNotFound, 404, "图片不存在")
+		return
+	}
+	if s.ossImages != nil {
+		s.ossImages.redirectOriginal(c, c.Param("name"))
+		return
+	}
+	if s.mediaDir == "" {
 		fail(c, http.StatusNotFound, 404, "图片不存在")
 		return
 	}
@@ -35,7 +44,7 @@ func (s server) serveImage(c *gin.Context) {
 }
 
 func (s server) uploadImage(c *gin.Context) {
-	if s.mediaDir == "" && s.cosImages == nil {
+	if s.mediaDir == "" && s.cosImages == nil && s.ossImages == nil {
 		fail(c, http.StatusServiceUnavailable, 500, "图片存储尚未配置")
 		return
 	}
@@ -76,6 +85,14 @@ func (s server) uploadImage(c *gin.Context) {
 		return
 	}
 	name := rand.Text() + "." + strings.ReplaceAll(format, "jpeg", "jpg")
+	if s.ossImages != nil {
+		if err := s.ossImages.put(c.Request.Context(), name, "image/"+format, files[0].Size, source); err != nil {
+			fail(c, http.StatusBadGateway, 500, "对象存储暂不可用")
+			return
+		}
+		ok(c, gin.H{"key": ossPrefix + name, "url": "/media/" + name})
+		return
+	}
 	if s.cosImages != nil {
 		url, err := s.cosImages.put(c.Request.Context(), name, "image/"+format, files[0].Size, source)
 		if err != nil {

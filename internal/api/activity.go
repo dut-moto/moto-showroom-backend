@@ -85,6 +85,9 @@ func (s server) activities(admin bool) gin.HandlerFunc {
 		now := time.Now().UTC()
 		for index := range page.List {
 			page.List[index].phase(now)
+			if !admin && !s.signImage(c, &page.List[index].Cover) {
+				return
+			}
 		}
 		ok(c, page)
 	}
@@ -100,6 +103,9 @@ func (s server) activityDetail(admin bool) gin.HandlerFunc {
 		var item activityView
 		if err := query.Select(columns).Where("a.id = ?", id).Take(&item).Error; err != nil {
 			notFound(c, err, "活动不存在或已下架")
+			return
+		}
+		if !admin && !s.signImage(c, &item.Cover) {
 			return
 		}
 		item.phase(time.Now().UTC())

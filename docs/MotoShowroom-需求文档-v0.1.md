@@ -142,7 +142,7 @@ erDiagram
 
 ## 7. 当前接口契约
 
-本节适用 v1.0。公网小程序服务地址为 `https://api.mizukiharbor.top`。小程序接口前缀为 `/api/v1/app`，后台接口前缀为 `/api/v1/admin`。以下表格使用各自前缀下的相对路径。`GET /media/{name}` 在公网服务根路径返回图片，客户端将 `/media/…` 与服务地址拼接。`GET /healthz` 用于在 Go 服务或宿主机代理入口检查数据库可用状态。
+本节适用 v1.0。公网小程序服务地址为 `https://api.mizukiharbor.top`。小程序接口前缀为 `/api/v1/app`，后台接口前缀为 `/api/v1/admin`。以下表格使用各自前缀下的相对路径。启用 OSS 时，小程序接口的托管图片字段返回有效期 6 小时的 HTTPS 展示图签名 URL，可直接 GET。列表和详情在同一三小时窗口内复用相同的地址，图片按比例缩放至 1080 像素以内。后台接口保留可写回的稳定路径 `/media/{name}`。访问该路径时，OSS 模式返回指向原图的 HTTP 302，本地存储模式直接返回图片。`GET /healthz` 用于在 Go 服务或宿主机代理入口检查数据库可用状态。
 
 - JSON 响应包含 `code`、`message`、`data`。成功为 HTTP `200`、业务码 `0`，错误的 `data` 为 `null`。CSV 导出和图片读取的成功响应是文件。
 - 分页查询接受可选的 `page`（默认 1）、`pageSize`（默认 10，上限 100）及 `keyword`（最多 100 字符）。分页结果在 `data` 中返回 `list`、`total`、`page`、`pageSize`，空列表返回 `[]`。

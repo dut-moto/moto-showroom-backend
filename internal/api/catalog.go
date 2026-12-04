@@ -99,22 +99,23 @@ func (s server) bikeList(c *gin.Context, admin bool) {
 		query = query.Where("price <= ?", *filter.MaxPrice)
 	}
 	if admin {
-		sendBikePage[bike](c, query, filter.pageQuery, "id, name, series, price, params, cover, status, sort")
+		page, err := loadPage[bike](query, filter.pageQuery, "id, name, series, price, params, cover, status, sort", "sort ASC, id ASC")
+		if err != nil {
+			internalError(c, err)
+			return
+		}
+		ok(c, page)
 		return
 	}
-	sendBikePage[BikeSummary](c, query, filter.pageQuery, "id, name, series, price, cover")
-}
-
-func sendBikePage[T any](c *gin.Context, query *gorm.DB, paging pageQuery, columns string) {
-	page := pageResult[T]{List: make([]T, 0), Page: paging.Page, PageSize: paging.PageSize}
-	if err := query.Count(&page.Total).Error; err != nil {
+	page, err := loadPage[BikeSummary](query, filter.pageQuery, "id, name, series, price, cover", "sort ASC, id ASC")
+	if err != nil {
 		internalError(c, err)
 		return
 	}
-	if err := query.Select(columns).Order("sort ASC, id ASC").Offset(paging.offset()).
-		Limit(paging.PageSize).Find(&page.List).Error; err != nil {
-		internalError(c, err)
-		return
+	for i := range page.List {
+		if !s.signImage(c, &page.List[i].Cover) {
+			return
+		}
 	}
 	ok(c, page)
 }
@@ -145,6 +146,14 @@ func (s server) bikeDetail(c *gin.Context, admin bool) {
 			Images []bikeImage `json:"images"`
 		}{item, images})
 		return
+	}
+	if !s.signImage(c, &item.Cover) {
+		return
+	}
+	for i := range images {
+		if !s.signImage(c, &images[i].URL) {
+			return
+		}
 	}
 	var isFavorited bool
 	if user := currentAppUser(c); user.ID != 0 {
@@ -293,6 +302,11 @@ func (s server) home(c *gin.Context) {
 		if err != nil {
 			internalError(c, err)
 			return
+		}
+		for i := range *query.result {
+			if !s.signImage(c, &(*query.result)[i].Image) {
+				return
+			}
 		}
 	}
 	ok(c, gin.H{"banners": banners, "news": news})

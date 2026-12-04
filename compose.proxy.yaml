@@ -3,6 +3,9 @@ name: moto-showroom-proxy
 x-app: &app
   image: motoshowroom-backend:local-proxy
   pull_policy: never
+  env_file:
+    - path: .env.oss
+      required: false
   environment:
     MYSQL_DSN: "moto:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}@tcp(mysql:3306)/moto_showroom?parseTime=true&loc=UTC&timeout=5s&readTimeout=5s&writeTimeout=5s"
     ADMIN_USERNAME: ${ADMIN_USERNAME:-}

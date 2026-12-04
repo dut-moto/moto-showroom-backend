@@ -3,6 +3,7 @@ module moto-showroom-backend
 go 1.26.0
 
 require (
+	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
 	github.com/gin-gonic/gin v1.12.0
 	github.com/tencentyun/cos-go-sdk-v5 v0.7.77
 	golang.org/x/crypto v0.48.0
@@ -46,5 +47,6 @@ require (
 	golang.org/x/net v0.51.0 // indirect
 	golang.org/x/sys v0.41.0 // indirect
 	golang.org/x/text v0.34.0 // indirect
+	golang.org/x/time v0.4.0 // indirect
 	google.golang.org/protobuf v1.36.10 // indirect
 )

@@ -1,10 +1,18 @@
+# Beijing experiment; keep its image tag independent of the live direct-storage release.
+x-beijing-app: &beijing-app
+  image: motoshowroom-backend:oss-beijing
+  restart: unless-stopped
+  environment:
+    OSS_REGION: cn-beijing
+    OSS_BUCKET: moto-showroom
+
 services:
   mysql:
     image: mysql:${CLOUD_MYSQL_VERSION:-8.4}
     restart: unless-stopped
   app-a:
-    restart: unless-stopped
+    <<: *beijing-app
   app-b:
-    restart: unless-stopped
+    <<: *beijing-app
   nginx:
     restart: unless-stopped
