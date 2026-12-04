@@ -1,14 +1,16 @@
 # MotoShowroom 项目需求与接口契约
 
-**接口版本** `v1.0` · **更新日期** 2026 年 12 月 3 日 · **需求初稿** 2026 年 11 月 23 日
+**后端版本** `v1.0.1` · **更新日期** 2026 年 12 月 4 日 · **需求初稿** 2026 年 11 月 23 日
 
 **依据** 《计算机学院生产实习实训课程》第 6–9、11、16、19–23、31–33、43–44、46、49–52 页。
 
-文档覆盖团队整套系统。提到“课件要求”时附对应页码。第 7 节记录当前 v1.0 接口，第 9 节列出待评审的事项。模块认领时可按需求编号选取页面、接口和数据表。
+文档覆盖团队整套系统。提到“课件要求”时附对应页码。第 7 节记录当前 v1.0.1 接口，第 9 节列出待评审的事项。模块认领时可按需求编号选取页面、接口和数据表。
 
 **2026 年 11 月 29 日更新** 小程序采用用户名与密码登录，保留微信登录作为备选。实训演示使用预设账号。
 
 **2026 年 12 月 1 日更新** 小程序已接入注册和取消报名。第 7 节已按小程序调用及 Go 路由核对。
+
+**2026 年 12 月 4 日更新** v1.0.1 支持私有 OSS。小程序读取签名展示图，后台仍保存稳定图片路径，API 路径前缀沿用 `/api/v1`。
 
 **2026 年 12 月 3 日更新** 小程序登录接口为密码验证通过的停用账号返回专用提示。v1.0 将小程序接口和媒体文件接入同一公网 HTTPS 域名。
 
@@ -22,7 +24,7 @@
 | Go 后端 `moto-showroom-backend` | 对小程序与运营后台提供接口，负责鉴权、业务规则、MySQL、文件存储和模型调用 | 为管理后台、C 端与两项 AI 能力提供数据和接口 |
 | 运营管理后台 | 网页端操作台，调用 Go 管理接口，具备后台登录、首页内容、车型、活动、用户与权限、分析页面。页面资源随 Go 后端提供，位于 `internal/api/adminweb/` | 管理后台基础模块 40%，AI 数据分析单列 10% |
 
-表中权重均为课件第 11 页的**作品完成情况内部权重**，作品完成情况占课程总评 80%。v1.0 使用 Go、Gin、GORM 和 MySQL。云端两个 Go 实例共享图片卷，车型顾问通过后端调用 DeepSeek。课件第 6 页业务全景列出留资和话术生成，单独功能范围见 `Q-03`。在线支付、订单、库存和配送暂列在本期建议范围之外。
+表中权重均为课件第 11 页的**作品完成情况内部权重**，作品完成情况占课程总评 80%。后端使用 Go、Gin、GORM 和 MySQL。云端两个 Go 实例共享图片卷，启用 OSS 后共享卷缓存展示图签名，车型顾问通过后端调用 DeepSeek。课件第 6 页业务全景列出留资和话术生成，单独功能范围见 `Q-03`。在线支付、订单、库存和配送暂列在本期建议范围之外。
 
 ## 2. 角色与典型路径
 
@@ -142,9 +144,9 @@ erDiagram
 
 ## 7. 当前接口契约
 
-本节适用 v1.0。公网小程序服务地址为 `https://api.mizukiharbor.top`。小程序接口前缀为 `/api/v1/app`，后台接口前缀为 `/api/v1/admin`。以下表格使用各自前缀下的相对路径。启用 OSS 时，小程序接口的托管图片字段返回有效期 6 小时的 HTTPS 展示图签名 URL，可直接 GET。列表和详情在同一三小时窗口内复用相同的地址，图片按比例缩放至 1080 像素以内。后台接口保留可写回的稳定路径 `/media/{name}`。访问该路径时，OSS 模式返回指向原图的 HTTP 302，本地存储模式直接返回图片。`GET /healthz` 用于在 Go 服务或宿主机代理入口检查数据库可用状态。
+本节适用 v1.0.1。公网小程序服务地址为 `https://api.mizukiharbor.top`。小程序接口前缀为 `/api/v1/app`，后台接口前缀为 `/api/v1/admin`。以下表格使用各自前缀下的相对路径。启用 OSS 时，小程序接口的托管图片字段返回可直接 GET 的 HTTPS 展示图签名 URL，签名从生成时起有效 6 小时。列表和详情在同一三小时窗口内复用相同的地址，图片按比例缩放至 1080 像素以内。后台接口保留可写回的稳定路径 `/media/{name}`。访问该路径时，OSS 模式返回指向原图的 HTTP 302，本地存储模式直接返回图片。`GET /healthz` 用于在 Go 服务或宿主机代理入口检查数据库可用状态。
 
-- JSON 响应包含 `code`、`message`、`data`。成功为 HTTP `200`、业务码 `0`，错误的 `data` 为 `null`。CSV 导出和图片读取的成功响应是文件。
+- JSON 响应包含 `code`、`message`、`data`。成功为 HTTP `200`、业务码 `0`，错误的 `data` 为 `null`。CSV 导出返回文件；原图请求根据存储方式直接返回文件或通过 HTTP 302 跳转。
 - 分页查询接受可选的 `page`（默认 1）、`pageSize`（默认 10，上限 100）及 `keyword`（最多 100 字符）。分页结果在 `data` 中返回 `list`、`total`、`page`、`pageSize`，空列表返回 `[]`。
 - ID 和金额在 JSON 中为整数，`price`、`minPrice`、`maxPrice` 的单位为分，筛选包含区间端点。时间为带时区的 RFC 3339 字符串。分析日期使用北京时间的 `YYYY-MM-DD`。
 - 需要登录的请求发送 `Authorization: Bearer <token>`。小程序和运营后台各自签发令牌。公开车型详情和活动列表及详情始终返回 `isFavorited` 或 `isSignedUp`，匿名访问时相应字段为 `false`。
@@ -187,7 +189,7 @@ erDiagram
 | `POST /banners`、`POST /news`；`PUT /banners/{id}`、`PUT /news/{id}` | JSON `title, image, status` 必填，资讯的 `summary` 必填。可选 `bikeId`（车型 ID 或 `null`）和 `sort` | `id` | 后台账号 |
 | `GET /bikes`、`GET /bikes/{id}` | 列表支持小程序车型查询条件，另可按 `status` 过滤。详情接受路径 ID | 分页车型或详情，车型含 `id, name, series, price, params, cover, status, sort`，详情另有 `images` | 后台账号 |
 | `POST /bikes`、`PUT /bikes/{id}`、`DELETE /bikes/{id}` | 新增和更新提交 JSON `name, series, price, params, cover, status`，可选 `sort, images`。更新时整体替换图集，删除只需路径 ID | `id` | 后台账号 |
-| `POST /media/images` | `multipart/form-data` 的 `file`，一张 5 MB 内的 JPEG 或 PNG | `key, url` | 后台账号 |
+| `POST /media/images` | `multipart/form-data` 的 `file`，一张 5 MB 内的 JPEG 或 PNG | `key, url`。OSS 模式分别为 `motoshowroom/{name}` 和 `/media/{name}` | 后台账号 |
 | `GET /activities`、`GET /activities/{id}` | 列表接受分页参数，关键词匹配标题。详情接受路径 ID | 分页活动或单条活动，含各发布状态的记录及 `signupCount, signupStatus, isSignedUp` | 后台账号 |
 | `POST /activities`、`PUT /activities/{id}` | JSON `title, cover, description, location, startAt, endAt, quota, status` 均必填 | `id` | 后台账号 |
 | `GET /activities/{id}/signups` | 活动 ID 和分页参数，关键词匹配用户名或昵称 | 已确认报名分页。条目含本人报名记录中的活动与报名字段，另含 `userId, username, nickname, phoneMasked`，后三项为空时可省略 | 后台账号 |
@@ -198,7 +200,7 @@ erDiagram
 | `GET /roles` | 无 | 字符串数组 `["admin", "operator"]` | 管理员 |
 | `GET /analytics/overview`、`POST /analytics/insights` | 查询参数 `from, to`（可选日期，含两端，最长 31 天）。`to` 默认当天，`from` 默认结束日前 6 天 | 图表返回 `source, trend, modules, funnel`，解读返回 `source, text` | 后台账号 |
 
-后台内容状态为 `draft`、`published`、`offline`，账号状态为 `active`、`disabled`。排序 `sort` 是 0–1000000 的整数，默认 0。车型 `params` 接受 1–30 项字符串键值，`images` 最多 20 项，每项含必填 `url, type`（`cover` 或 `detail`）及可选 `sort`。活动名额 `quota` 是 1–1000000 的整数，开始时间须早于结束时间。图片地址使用 HTTPS 或本地上传返回的 `/media/…`。
+后台内容状态为 `draft`、`published`、`offline`，账号状态为 `active`、`disabled`。排序 `sort` 是 0–1000000 的整数，默认 0。车型 `params` 接受 1–30 项字符串键值，`images` 最多 20 项，每项含必填 `url, type`（`cover` 或 `detail`）及可选 `sort`。活动名额 `quota` 是 1–1000000 的整数，开始时间须早于结束时间。后台保存外部 HTTPS 图片地址或上传返回的稳定路径 `/media/…`。外部图片在小程序响应中沿用原地址。
 
 图表和解读的 `source` 为 `simulated`。`trend` 条目为 `date, count`，`modules` 和 `funnel` 条目为 `name, count, avgSeconds`。
 

@@ -1,6 +1,6 @@
 # MotoShowroom Backend
 
-MotoShowroom 的 Go API。v1.0 支持小程序浏览、账号注册和登录、收藏、活动报名和取消，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析、模型解读和 AI 车型顾问接口。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
+MotoShowroom 的 Go API。v1.0.1 新增阿里云私有 OSS 图片上传和签名直读。系统支持小程序浏览、账号注册和登录、收藏、活动报名和取消，以及运营后台的内容、车型、活动、权限和图片管理。另提供模拟数据分析、模型解读和 AI 车型顾问接口。技术栈为 Go 1.26、Gin、GORM、MySQL 8.4。
 
 首次使用、小程序联调和完整测试命令见 [MotoShowroom 操作手册](docs/MotoShowroom-操作手册.md)。演示账号与操作流程见手册中的「账号与活动演示」一节。各次功能变更见 [更新日志](CHANGELOG.md)。
 
@@ -34,6 +34,7 @@ moto-showroom-backend/
 │       │   └── style.css           # 页面样式
 │       ├── advisor_test.go         # AI 顾问接口测试
 │       ├── catalog_test.go         # 车型与基础接口测试
+│       ├── oss_test.go             # 原图跳转、展示图签名与跨实例缓存测试
 │       ├── cos_test.go             # COS 图片存储测试
 │       └── features_test.go        # 注册、报名、权限等 MySQL 集成测试
 ├── db/
@@ -48,6 +49,8 @@ moto-showroom-backend/
 ├── docs/
 │   ├── MotoShowroom-操作手册.md    # 配置、启动、操作与联调命令
 │   ├── MotoShowroom-需求文档-v0.1.md # 项目需求与当前接口契约
+│   ├── 图片加载性能对比.md          # 雨云、北京和香港的实测条件及结果
+│   ├── benchmarks/                # 雨云与香港对照的逐轮样本
 │   └── moto-showroom-roadmap.html  # 版本与开发进度
 ├── test/
 │   └── nginx-failover.sh            # 验证单个 Go 实例停机时的代理可用性
@@ -99,7 +102,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 
 ## 云端入口
 
-小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口。启用 OSS 后，小程序直接从本分支配置的北京桶 `moto-showroom` 的 HTTPS 签名地址加载图片，原 `/media/` 地址仍可访问。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
+小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口。启用 OSS 后，小程序直接从配置的桶读取带 HTTPS 签名的展示图，原 `/media/` 地址仍可访问。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
 
 ## 当前接口
 
