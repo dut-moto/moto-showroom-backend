@@ -81,8 +81,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	ossImages, err := api.NewOSSImages(os.Getenv("OSS_BUCKET"), os.Getenv("OSS_REGION"), os.Getenv("OSS_ACCESS_KEY_ID"), os.Getenv("OSS_ACCESS_KEY_SECRET"))
+	if err != nil {
+		return err
+	}
+	if cosImages != nil && ossImages != nil {
+		return errors.New("configure only one object storage provider")
+	}
 	handler := api.New(db, os.Getenv("CONTACT_PHONE"), api.Options{
 		COSImages: cosImages,
+		OSSImages: ossImages,
 		MediaDir:  mediaDir,
 		Advisor: api.AdvisorConfig{
 			Endpoint: os.Getenv("ADVISOR_ENDPOINT"),

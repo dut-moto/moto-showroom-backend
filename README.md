@@ -23,6 +23,7 @@ moto-showroom-backend/
 │       ├── advisor.go              # 小程序 AI 车型顾问
 │       ├── analytics.go            # 后台模拟统计与 AI 解读
 │       ├── media.go                # 图片校验、上传与本地读取
+│       ├── oss.go                  # 私有 OSS 上传与图片签名
 │       ├── cos.go                  # 腾讯云 COS 图片存储
 │       ├── password.go             # 密码哈希与验证
 │       ├── demo.go                 # 补齐演示车型与活动
@@ -98,7 +99,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 
 ## 云端入口
 
-小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口，并从同一域名的 `/media/` 加载图片。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
+小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口。启用 OSS 后，小程序直接从本分支配置的北京桶 `moto-showroom` 的 HTTPS 签名地址加载图片，原 `/media/` 地址仍可访问。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
 
 ## 当前接口
 
@@ -129,7 +130,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 | POST | 后台 `/media/images` | 上传表单字段 `file`，返回图片键与 URL |
 | GET、POST | 后台 `/analytics/overview`、`/analytics/insights` | 模拟图表、模型解读，接受 `from` 和 `to` |
 
-后台和小程序使用各自的会话。除登录外，后台 API 请求需要 `Authorization: Bearer <token>`。JSON 响应使用 `code`、`message`、`data`。参数错误使用业务码 `1001` 和 HTTP `400`。分页响应包含 `list`、`total`、`page`、`pageSize`，默认页码为 1，每页 10 条，上限为 100 条。价格字段以整数分传输，区间包含端点。成功的 CSV 导出和 `GET /media/{name}` 返回文件。
+后台和小程序使用各自的会话。除登录外，后台 API 请求需要 `Authorization: Bearer <token>`。JSON 响应使用 `code`、`message`、`data`。参数错误使用业务码 `1001` 和 HTTP `400`。分页响应包含 `list`、`total`、`page`、`pageSize`，默认页码为 1，每页 10 条，上限为 100 条。价格字段以整数分传输，区间包含端点。CSV 导出返回文件。`GET /media/{name}` 在本地存储模式下返回图片，在 OSS 模式下返回指向临时签名 URL 的 HTTP 302。
 
 注册请求包含 `username`、`phone`、`password`。用户名必填，最多 80 字符，保存前去除首尾空白。手机号校验中国大陆 11 位号码格式，密码须非空。注册返回与登录相同的 `token`、`expiresAt` 和 `user`。用户名已使用时返回 HTTP `409` 和业务码 `1010`。
 
