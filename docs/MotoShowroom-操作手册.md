@@ -37,7 +37,7 @@ test -f .env || (umask 077 && cp .env.example .env)
 | `HTTP_ADDR` | 本机默认是 `127.0.0.1:8080`。修改端口后同步修改小程序开发 API 地址和以下命令的 `api_origin`。 |
 | `ADMIN_USERNAME`、`ADMIN_PASSWORD` | 成对填入，启动时按用户名创建管理员。已有账号继续使用之前的密码。登录后可在后台账号页面修改密码。 |
 | `DEMO_PASSWORD_A`、`DEMO_PASSWORD_B` | 两者一起填入非空值以创建 `demo_a` 和 `demo_b`。两个账号的预设联系方式不同。已有账号继续使用其原密码。 |
-| `DEMO_SEED` | 设为 `true`，在初始样例基础上补齐 20 款公开车型和 5 场演示活动。 |
+| `DEMO_SEED` | 设为 `true`，在初始样例基础上补齐 20 款公开车型和 5 场演示活动。每场活动有独立的模拟地点和流程，已有同名活动保留后台编辑的内容。 |
 | `CONTACT_PHONE`、`MEDIA_DIR` | 填入拨号用的客服电话。`MEDIA_DIR` 默认是 `var/media`，用于保存本地上传的图片。 |
 | `COS_BUCKET_URL`、`COS_SECRET_ID`、`COS_SECRET_KEY` | 可选。三项配齐后，新上传文件保存到 COS 的 `motoshowroom/` 目录。确保浏览器和小程序可以读取图片地址。 |
 | `ANALYSIS_ENDPOINT`、`ANALYSIS_MODEL`、`ANALYSIS_API_KEY` | 可选。模板使用 DeepSeek 官方接口 `https://api.deepseek.com/chat/completions` 和 `deepseek-flash` 模型。从 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建 API Key，只填入本地 `.env` 的 `ANALYSIS_API_KEY`。修改后重新加载 `.env` 并重启 Go 服务。 |
@@ -142,9 +142,9 @@ RAM 用户须具有目标桶 `motoshowroom/*` 对象的 `oss:PutObject` 和 `oss
 
 后台上传返回稳定的 `/media/<文件名>` 供保存，后台编辑接口也保留此路径。小程序刷新首页、车型、收藏和活动时，API 为托管图片生成有效期 6 小时的 GET 签名地址；同一张展示图在同一个 UTC 三小时窗口内复用相同的 URL。两个实例通过共享卷中私有的 `.oss-display-links/` 目录复用签名；该目录只存临时链接。展示图由 OSS 等比缩至 1080 像素以内，JPEG 使用质量 78，PNG 保留透明度。图片响应允许设备私有缓存，业务 JSON 仍按请求获取。`/media/文件名` 通过 HTTP 302 跳转到原图。请求图片使用完整的签名 URL。RAM 身份需要对该前缀有 PutObject 和 GetObject 权限。若回退到只读本地卷的旧版本，须先将切换后新增的 OSS 图片补回卷中。
 
-### 公网 HTTPS 与车型顾问验收
+### 公网 HTTPS、图表解读与车型顾问验收
 
-在 1Panel 的 OpenResty 站点 `api.mizukiharbor.top` 绑定该域名的 HTTPS 证书，将 `/api/v1/app/` 和 `/media/` 原样转发至 `http://127.0.0.1:18081`。从服务器外检查车型和封面：
+在 1Panel 的 OpenResty 站点 `api.mizukiharbor.top` 绑定 HTTPS 证书，将 `/api/v1/app/` 和 `/media/` 原样转发至 `http://127.0.0.1:18081`。通过该域名提供运营后台时，`/admin/` 和 `/api/v1/admin/` 也需要原样转发。后台登录页应返回 HTTP 200，匿名访问 `/api/v1/admin/me` 应返回 HTTP 401。从服务器外检查车型和封面：
 
 ```bash
 origin=https://api.mizukiharbor.top
@@ -153,7 +153,15 @@ case "$cover" in /media/*) cover="$origin$cover" ;; esac
 curl -fsSL -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$cover"
 ```
 
-图片应返回 HTTP 200 和 `image/jpeg` 或 `image/png`。在云端项目的 `.env` 填写 `ADVISOR_ENDPOINT`、`ADVISOR_MODEL`、`ADVISOR_API_KEY` 后，在上节定义了 `dc` 的 Bash 终端依次更新实例：
+图片应返回 HTTP 200 和 `image/jpeg` 或 `image/png`。小程序车型顾问读取 `ADVISOR_*`，运营后台图表解读读取 `ANALYSIS_*`。两者共用 DeepSeek 配置时，在云端项目的 `.env` 先填写 `ADVISOR_ENDPOINT`、`ADVISOR_MODEL`、`ADVISOR_API_KEY`，再将对应的分析变量设置如下。使用独立模型或密钥时填写其实际值。
+
+```dotenv
+ANALYSIS_ENDPOINT=${ADVISOR_ENDPOINT}
+ANALYSIS_MODEL=${ADVISOR_MODEL}
+ANALYSIS_API_KEY=${ADVISOR_API_KEY}
+```
+
+保存后，在上节定义了 `dc` 的 Bash 终端依次更新实例：
 
 ```bash
 "${dc[@]}" config --quiet &&
@@ -161,7 +169,7 @@ curl -fsSL -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$cover"
   "${dc[@]}" up -d --no-build --no-deps --wait app-b
 ```
 
-登录小程序，在车型详情点击「咨询车型」，询问平台参考价并与详情页比对。后台图表解读使用独立的 `ANALYSIS_*` 配置。
+登录小程序，在车型详情点击「咨询车型」，询问平台参考价并与详情页比对。登录运营后台，在「数据分析」应用日期筛选并点击「生成 AI 解读」，确认图表上方显示该区间的解读正文。
 
 ## 3. 运营后台操作
 
@@ -172,7 +180,7 @@ curl -fsSL -o /dev/null -w 'HTTP %{http_code} %{content_type}\n' "$cover"
 1. 在「车型」新增车型，填写名称、车系、价格、参数及图集。列表和编辑表单的价格单位为元，例如 `36800.50`，接口以整数分传输，例如 `3680050`。保存为「草稿」可留待确认，设为「已发布」后小程序才能访问。下架后公开详情返回 `404`。
 2. 在「首页 Banner」或「新车资讯」编辑首页内容，设置排序和关联车型后发布。点开关联车型，核对跳转。车型下架后，与其关联的内容会从公开首页隐藏。
 3. 在「活动」设置封面、地点、介绍、名额和起止时间，再发布。已发布且未开始的活动可接受报名，到达开始时间时，报名和取消同时截止。验收时把开始时间设在未来，名额设为 `1`。
-4. 用 `demo_a` 报名后打开后台活动名单，核对报名人数和脱敏联系方式。管理员可导出 CSV。在同一活动用 `demo_b` 报名，预期显示名额已满。切回 `demo_a`，从活动详情或「我的报名」取消。后台名单和导出随之更新，`demo_b` 可使用释放的名额。
+4. 用 `demo_a` 报名后打开后台活动名单，核对报名人数。点击某一行的「查看详情」，核对该用户的用户名、昵称、脱敏号码、报名时间和状态。关闭弹窗即可回到当前名单。管理员可在名单顶部导出 CSV。在同一活动用 `demo_b` 报名，预期显示名额已满。切回 `demo_a`，从活动详情或「我的报名」取消。后台名单和导出随之更新，`demo_b` 可使用释放的名额。
 5. 在「后台账号」创建 `admin` 或 `operator`。运营账号可维护内容、查看脱敏名单，管理员可操作账号、用户及导出。管理员在「小程序用户」禁用演示账号后，确认先前的会话失效。用正确密码重新登录，预期提示「账号已被停用，请联系管理员」，用错误密码则提示「账号或密码错误」。测试完可重新启用。
 6. 在「数据分析」选择起始和结束日期，再点击「应用筛选」。页面会显示图表实际使用的统计区间。图表按北京时间统计模拟数据，展示每日 PV、模块访问与平均停留，以及报名漏斗。配置 API Key 后，点击「生成 AI 解读」，图表上方会显示解读卡片，结合选车和活动报名流程说明访问趋势、页面表现和报名转化。切换统计区间后可重新生成解读。仅演示图表时可以留空 API Key。
 
@@ -353,7 +361,7 @@ bash test/nginx-failover.sh
 | 后台登录失败 | 核对用户名与该账号当前的密码。修改初始化变量后重启只会补建新账号。 |
 | 小程序请求失败 | 用第 2 节公网命令检查 HTTPS 入口和图片，再核对前端 `serviceOrigin` 与当前 AppID 的服务器域名。 |
 | 无法报名 | 检查小程序登录状态、账号是否有联系方式、活动是否已发布、开始时间是否仍在未来，以及剩余名额。 |
-| 无法生成模型解读 | 核对分析地址、模型名、API Key，并确认 Go 服务能访问 `api.deepseek.com`。模拟图表可单独使用。 |
+| 图表可见，但无法生成 AI 解读 | 解读接口返回 `503 / 1007` 时，检查云端 `.env` 的三项 `ANALYSIS_*` 并按第 2 节更新两个 Go 实例。返回 `502 / 1007` 时，按响应提示核对模型地址、凭证、上游响应或超时。 |
 | AI 车型顾问不可用 | `401` 时重新登录小程序，`429` 时稍后重试，`503` 时检查 `ADVISOR_*` 和资料容量，`502` 时检查模型服务和 JSON 输出支持。 |
 
 用以下命令查看 MySQL 容器、端口和日志。

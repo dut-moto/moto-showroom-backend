@@ -26,6 +26,11 @@ fieldset { display: grid; gap: 12px; border: 1px solid #b8beb8; }
 table { width: 100%; border-collapse: collapse; background: #fff; }
 th, td { padding: 9px 12px; border-bottom: 1px solid #ddd; text-align: left; }
 th { background: #eceee9; }
+dialog { max-width: min(32rem, 90vw); border: 1px solid #b8beb8; border-radius: 6px; padding: 20px; color: inherit; }
+dialog::backdrop { background: rgb(0 0 0 / 35%); }
+dialog h2 { margin: 0; }
+dialog dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
+dialog dd { margin: 0; overflow-wrap: anywhere; }
 #feedback { color: #6c251d; }
 #feedback:empty { display: none; }
 #workspace:not([hidden]) + #feedback { margin-inline-start: calc(var(--navigation-width) + var(--workspace-gap)); }

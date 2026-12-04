@@ -203,6 +203,12 @@ async function list(path, section, page, keyword, change) {
         }
       }))
       if (path === '/activities') actions.append(button('报名名单', () => signups(item)))
+      if (section.showDetails) {
+        const details = element('button', '查看详情')
+        details.type = 'button'
+        details.onclick = () => section.showDetails(item)
+        actions.append(details)
+      }
     }
     wrap.append(table)
   }
@@ -219,8 +225,27 @@ async function list(path, section, page, keyword, change) {
 async function signups(item) {
   byId('heading').textContent = item.title + ' · 报名名单'
   await list('/activities/' + item.id + '/signups', {
-    back: true, export: true, columns: { signupId: '报名编号', nickname: '昵称', phoneMasked: '联系号码', createdAt: '报名时间', status: '状态' }
+    back: true, export: true, showDetails: signupDetails,
+    columns: { signupId: '报名编号', nickname: '昵称', phoneMasked: '联系号码', createdAt: '报名时间', status: '状态' }
   }, 1, '', ++app.change)
+}
+
+function signupDetails(record) {
+  const dialog = element('dialog')
+  const title = element('h2', '报名详情')
+  title.id = 'signup-detail-title'
+  dialog.setAttribute('aria-labelledby', title.id)
+  const fields = element('dl')
+  for (const [key, label] of Object.entries({
+    title: '活动', signupId: '报名编号', username: '用户名', nickname: '昵称',
+    phoneMasked: '联系号码', createdAt: '报名时间', status: '报名状态'
+  })) {
+    fields.append(element('dt', label), element('dd', formatValue(key, record[key])))
+  }
+  dialog.append(title, fields, button('关闭', () => dialog.close()))
+  dialog.addEventListener('close', () => dialog.remove(), { once: true })
+  content.append(dialog)
+  dialog.showModal()
 }
 
 async function editor(path, section, id, change) {
