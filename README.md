@@ -97,7 +97,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/app/bikes/1
 
 ## 云端入口
 
-小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口。启用 OSS 后，小程序直接从香港桶的 HTTPS 签名地址加载图片，原 `/media/` 地址仍可访问。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
+小程序通过 `https://api.mizukiharbor.top/api/v1/app` 调用接口。启用 OSS 后，小程序直接从本分支配置的北京桶 `moto-showroom` 的 HTTPS 签名地址加载图片，原 `/media/` 地址仍可访问。1Panel OpenResty 处理 HTTPS，再将请求转发到宿主机的 `127.0.0.1:18081`。项目 Nginx 将请求分配给两个共享 MySQL 和图片卷的 Go 实例。云端部署、客服配置和公网验收命令见[操作手册](docs/MotoShowroom-操作手册.md)。
 
 ## 当前接口
 

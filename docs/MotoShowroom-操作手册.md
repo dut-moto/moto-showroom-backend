@@ -111,7 +111,7 @@ dc=(docker compose -p moto-showroom-proxy -f compose.yaml -f compose.proxy.yaml 
 "${dc[@]}" config --quiet
 # 先启动或验收已恢复的数据库
 "${dc[@]}" up -d --wait mysql
-# 从完整源码构建。已载入目标架构的 motoshowroom-backend:local-proxy 镜像时跳过下一行
+# 从完整源码构建。已载入目标架构的 motoshowroom-backend:oss-beijing 镜像时跳过下一行
 "${dc[@]}" build app-a
 # 恢复媒体文件到共享卷后启动全部服务
 "${dc[@]}" up -d --wait
@@ -120,15 +120,17 @@ for id in $("${dc[@]}" ps -q); do
 done
 ```
 
-### 香港 OSS 图片存储
+### 北京 OSS 图片存储
 
-部署选型的网络实测见[雨云直出与香港 OSS 的图片加载性能](图片加载性能对比.md)。
+本分支的云端 Compose 将两个 Go 实例指向北京桶 `moto-showroom`，使用 `motoshowroom-backend:oss-beijing` 镜像。RAM 用户需在 `acs:oss:*:*:moto-showroom/motoshowroom/*` 上拥有读写权限。区域测试应先用签名 GET 确认返回 HTTP 200 且可解码，再计入延迟样本。
+
+香港方案保留在 `feature/oss-images`。此前雨云与香港的网络实测见[雨云直出与香港 OSS 的图片加载性能](图片加载性能对比.md)。
 
 在云端项目目录创建权限为 `600` 的 `.env.oss`，填写以下四项。Compose 仅为两个 Go 实例加载此文件。直接运行 Go 时，在进程环境中提供相同变量。OSS 与腾讯 COS 任选其一。
 
 ```dotenv
-OSS_REGION=cn-hongkong
-OSS_BUCKET=moto-showroom-hk
+OSS_REGION=cn-beijing
+OSS_BUCKET=moto-showroom
 OSS_ACCESS_KEY_ID=<RAM 用户的 ID>
 OSS_ACCESS_KEY_SECRET=<RAM 用户的 Secret>
 ```
